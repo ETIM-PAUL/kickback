@@ -1,0 +1,313 @@
+//// Stream rules. See `spec/kickback.md`.
+
+use aiken/cbor
+use aiken/collection/dict
+use aiken/collection/list
+use aiken/crypto.{ScriptHash, blake2b_256}
+use aiken/interval.{Finite}
+use aiken/primitive/bytearray
+use cardano/address.{Credential, Script, VerificationKey}
+use cardano/assets.{AssetName, Assets, PolicyId}
+use cardano/transaction.{
+  InlineDatum, Input, Output, OutputReference, Transaction,
+}
+use contracts_library/authorization
+use kickback/schedule
+use kickback/types.{Advance, StreamDatum}
+
+/// Name of the stream token for the output at `index` of the opening
+/// transaction. Unique because `seed` can only be spent once.
+pub fn token_name(seed: OutputReference, index: Int) -> AssetName {
+  blake2b_256(
+    bytearray.concat(
+      cbor.serialise(seed),
+      bytearray.from_int_big_endian(index, 2),
+    ),
+  )
+}
+
+/// `Open`: every output at the stream script is a new, funded stream holding its
+/// own token, and no other token of this policy is minted.
+pub fn validate_open(
+  seed: OutputReference,
+  policy: PolicyId,
+  tx: Transaction,
+) -> Bool {
+  let streams = new_streams(tx.outputs, 0, policy)
+  let minted = assets.tokens(tx.mint, policy)
+
+  and {
+    list.any(tx.inputs, fn(input) { input.output_reference == seed })?,
+    // Opening cannot be combined with spending an existing stream.
+    (count_inputs(tx.inputs, policy) == 0)?,
+    (streams != [])?,
+    (dict.size(minted) == list.length(streams))?,
+    list.all(
+      streams,
+      fn(stream) {
+        let (index, output) = stream
+        valid_new_stream(output, token_name(seed, index), policy, minted, tx)
+      },
+    )?,
+  }
+}
+
+/// `Close`: only burns. The burn itself is authorized by the stream's spend
+/// rules, because stream tokens never leave the script.
+pub fn validate_close(policy: PolicyId, tx: Transaction) -> Bool {
+  list.all(
+    dict.to_pairs(assets.tokens(tx.mint, policy)),
+    fn(entry) { entry.2nd < 0 },
+  )
+}
+
+/// `Claim`: the worker withdraws `amount` of unlocked pay. Any open advance is
+/// repaid out of it.
+pub fn validate_claim(
+  datum: StreamDatum,
+  amount: Int,
+  own_ref: OutputReference,
+  tx: Transaction,
+) -> Bool {
+  let (own, script) = own_stream(own_ref, tx)
+  let name = stream_name(own, script)
+  expect Finite(now) = tx.validity_range.lower_bound.bound_type
+  let owed = owed(datum)
+  let claimed = datum.claimed + amount
+
+  and {
+    list.has(tx.extra_signatories, datum.worker)?,
+    (amount > 0)?,
+    (amount >= owed)?,
+    (claimed <= schedule.unlocked(datum, now))?,
+    repays_pool(datum, tx.outputs)?,
+    if claimed == schedule.total(datum) {
+      and {
+        closes(name, script, tx)?,
+        // The deposit returns to the employer.
+        (lovelace_paid(tx.outputs, datum.employer) >= assets.lovelace_of(
+          own.value,
+        ))?,
+      }
+    } else {
+      continues(
+        own,
+        script,
+        name,
+        datum,
+        StreamDatum { ..datum, claimed, advance: None },
+        assets.quantity_of(own.value, datum.pay_policy, datum.pay_name) - amount,
+        tx,
+      )?
+    },
+  }
+}
+
+/// `Cancel`: the employer closes the stream. The worker receives everything
+/// accrued, less any open advance, which goes to the pool.
+pub fn validate_cancel(
+  datum: StreamDatum,
+  own_ref: OutputReference,
+  tx: Transaction,
+) -> Bool {
+  let (own, script) = own_stream(own_ref, tx)
+  let name = stream_name(own, script)
+  // The employer signs, so read the bound they cannot usefully move back.
+  expect Finite(now) = tx.validity_range.upper_bound.bound_type
+  let due = schedule.accrued(datum, now) - datum.claimed
+
+  and {
+    authorization.is_authorized(
+      datum.employer,
+      tx.extra_signatories,
+      tx.withdrawals,
+    )?,
+    (pay_received(tx.outputs, VerificationKey(datum.worker), datum) >= due - owed(
+      datum,
+    ))?,
+    repays_pool(datum, tx.outputs)?,
+    closes(name, script, tx)?,
+  }
+}
+
+/// The input being spent and this script's hash. Only one stream may be spent
+/// per transaction, so one output can never satisfy two streams.
+fn own_stream(
+  own_ref: OutputReference,
+  tx: Transaction,
+) -> (Output, ScriptHash) {
+  expect Some(input) = transaction.find_input(tx.inputs, own_ref)
+  expect Script(script) = input.output.address.payment_credential
+  expect count_inputs(tx.inputs, script) == 1
+  (input.output, script)
+}
+
+fn count_inputs(inputs: List<Input>, script: ScriptHash) -> Int {
+  list.count(
+    inputs,
+    fn(input) { input.output.address.payment_credential == Script(script) },
+  )
+}
+
+/// A UTxO without a stream token was never opened and cannot be spent.
+fn stream_name(own: Output, script: ScriptHash) -> AssetName {
+  expect [Pair(name, 1)] = dict.to_pairs(assets.tokens(own.value, script))
+  name
+}
+
+fn owed(datum: StreamDatum) -> Int {
+  when datum.advance is {
+    Some(Advance { amount, fee, .. }) -> amount + fee
+    None -> 0
+  }
+}
+
+fn pay_received(
+  outputs: List<Output>,
+  to: Credential,
+  datum: StreamDatum,
+) -> Int {
+  list.foldl(
+    outputs,
+    0,
+    fn(output, sum) {
+      if output.address.payment_credential == to {
+        sum + assets.quantity_of(output.value, datum.pay_policy, datum.pay_name)
+      } else {
+        sum
+      }
+    },
+  )
+}
+
+fn lovelace_paid(outputs: List<Output>, to: Credential) -> Int {
+  list.foldl(
+    outputs,
+    0,
+    fn(output, sum) {
+      if output.address.payment_credential == to {
+        sum + assets.lovelace_of(output.value)
+      } else {
+        sum
+      }
+    },
+  )
+}
+
+fn repays_pool(datum: StreamDatum, outputs: List<Output>) -> Bool {
+  pay_received(outputs, Script(datum.pool), datum) >= owed(datum)
+}
+
+/// The stream token is burned and nothing returns to the script.
+fn closes(name: AssetName, script: ScriptHash, tx: Transaction) -> Bool {
+  and {
+    (dict.to_pairs(assets.tokens(tx.mint, script)) == [Pair(name, -1)])?,
+    list.all(
+      tx.outputs,
+      fn(output) { output.address.payment_credential != Script(script) },
+    )?,
+  }
+}
+
+/// Exactly one output returns to the same full address with `next` as its
+/// datum, `pay` of the pay token, the stream token and no less ada.
+fn continues(
+  own: Output,
+  script: ScriptHash,
+  name: AssetName,
+  datum: StreamDatum,
+  next: StreamDatum,
+  pay: Int,
+  tx: Transaction,
+) -> Bool {
+  expect [output] =
+    list.filter(
+      tx.outputs,
+      fn(output) { output.address.payment_credential == Script(script) },
+    )
+  expect InlineDatum(data) = output.datum
+  expect found: StreamDatum = data
+
+  and {
+    (dict.to_pairs(assets.tokens(tx.mint, script)) == [])?,
+    (output.address == own.address)?,
+    (found == next)?,
+    (output.reference_script == None)?,
+    (assets.lovelace_of(output.value) >= assets.lovelace_of(own.value))?,
+    (assets.quantity_of(output.value, datum.pay_policy, datum.pay_name) == pay)?,
+    (assets.quantity_of(output.value, script, name) == 1)?,
+    holds_only(output.value, datum, script, name)?,
+  }
+}
+
+/// Ada, the pay token and this stream's token, and nothing else.
+fn holds_only(
+  value: Assets,
+  datum: StreamDatum,
+  script: ScriptHash,
+  name: AssetName,
+) -> Bool {
+  list.all(
+    assets.flatten(value),
+    fn(entry) {
+      let (policy, asset, _) = entry
+      or {
+        policy == assets.ada_policy_id,
+        policy == datum.pay_policy && asset == datum.pay_name,
+        policy == script && asset == name,
+      }
+    },
+  )
+}
+
+/// Outputs at the stream script, with their index in the transaction.
+fn new_streams(
+  outputs: List<Output>,
+  index: Int,
+  script: ScriptHash,
+) -> List<(Int, Output)> {
+  when outputs is {
+    [] -> []
+    [output, ..rest] ->
+      if output.address.payment_credential == Script(script) {
+        [(index, output), ..new_streams(rest, index + 1, script)]
+      } else {
+        new_streams(rest, index + 1, script)
+      }
+  }
+}
+
+fn valid_new_stream(
+  output: Output,
+  name: AssetName,
+  script: ScriptHash,
+  minted: dict.Dict<AssetName, Int>,
+  tx: Transaction,
+) -> Bool {
+  expect InlineDatum(data) = output.datum
+  expect datum: StreamDatum = data
+
+  and {
+    (dict.get(minted, name) == Some(1))?,
+    (assets.quantity_of(output.value, script, name) == 1)?,
+    authorization.is_authorized(
+      datum.employer,
+      tx.extra_signatories,
+      tx.withdrawals,
+    )?,
+    (datum.pay_policy != assets.ada_policy_id)?,
+    (datum.pay_policy != script)?,
+    (datum.salary > 0)?,
+    (datum.start_time < datum.end_time)?,
+    (datum.day_length > 0)?,
+    (datum.interval_days == 1)?,
+    (datum.claimed == 0)?,
+    (datum.top_up == 0)?,
+    (datum.advance == None)?,
+    (datum.yield_opt_in == False)?,
+    (datum.yield_principal == 0)?,
+    (assets.quantity_of(output.value, datum.pay_policy, datum.pay_name) == datum.salary)?,
+    holds_only(output.value, datum, script, name)?,
+    (output.reference_script == None)?,
+  }
+}

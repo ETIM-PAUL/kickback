@@ -1,0 +1,418 @@
+//// Stream rules against hand-built transactions. Each negative test changes one
+//// thing in a transaction that otherwise passes.
+
+use aiken/collection/list
+use aiken/interval
+use cardano/address.{Address, Credential, Script, VerificationKey}
+use cardano/assets.{Assets}
+use cardano/transaction.{
+  InlineDatum, Input, Output, OutputReference, Transaction, placeholder,
+}
+use kickback/schedule
+use kickback/stream
+use kickback/types.{Advance, StreamDatum}
+
+const day = 86_400_000
+
+const employer = #"11111111111111111111111111111111111111111111111111111111"
+
+const worker = #"22222222222222222222222222222222222222222222222222222222"
+
+const script = #"33333333333333333333333333333333333333333333333333333333"
+
+const pool = #"44444444444444444444444444444444444444444444444444444444"
+
+const pay = #"55555555555555555555555555555555555555555555555555555555"
+
+const salary = 3_100_000_000
+
+const deposit = 2_000_000
+
+fn month() -> StreamDatum {
+  StreamDatum {
+    employer: VerificationKey(employer),
+    worker,
+    pay_policy: pay,
+    pay_name: "USDCx",
+    salary,
+    top_up: 0,
+    start_time: 0,
+    end_time: 31 * day,
+    day_length: day,
+    interval_days: 1,
+    claimed: 0,
+    advance: None,
+    yield_opt_in: False,
+    yield_principal: 0,
+    pool,
+    vault: #"",
+  }
+}
+
+fn seed() -> OutputReference {
+  OutputReference { transaction_id: #"aa", output_index: 0 }
+}
+
+fn own_ref() -> OutputReference {
+  OutputReference { transaction_id: #"bb", output_index: 0 }
+}
+
+fn name() -> ByteArray {
+  stream.token_name(seed(), 0)
+}
+
+fn at(credential: Credential, value: Assets) -> Output {
+  Output {
+    address: Address {
+      payment_credential: credential,
+      stake_credential: None,
+    },
+    value,
+    datum: transaction.NoDatum,
+    reference_script: None,
+  }
+}
+
+fn tokens(amount: Int) -> Assets {
+  assets.from_asset(pay, "USDCx", amount)
+}
+
+/// A stream UTxO holding `amount` of the pay token and its stream token.
+fn stream_output(datum: StreamDatum, amount: Int, token: ByteArray) -> Output {
+  let value =
+    assets.from_lovelace(deposit)
+      |> assets.merge(tokens(amount))
+      |> assets.add(script, token, 1)
+  Output { ..at(Script(script), value), datum: InlineDatum(datum) }
+}
+
+// --- schedule ----------------------------------------------------------------
+
+test daily_unlocks_a_hundred_a_day() {
+  schedule.unlocked(month(), 3 * day) == 300_000_000
+}
+
+test nothing_unlocks_before_the_first_step() {
+  schedule.unlocked(month(), day - 1) == 0
+}
+
+test three_day_steps_hold_between_boundaries() {
+  let datum = StreamDatum { ..month(), interval_days: 3 }
+  and {
+    schedule.unlocked(datum, 3 * day) == 300_000_000,
+    schedule.unlocked(datum, 6 * day - 1) == 300_000_000,
+    schedule.unlocked(datum, 6 * day) == 600_000_000,
+  }
+}
+
+test fourteen_day_steps_leave_the_remainder_to_the_end() {
+  let datum = StreamDatum { ..month(), interval_days: 14 }
+  and {
+    schedule.unlocked(datum, 14 * day) == 1_400_000_000,
+    schedule.unlocked(datum, 30 * day) == 2_800_000_000,
+    schedule.unlocked(datum, 31 * day) == salary,
+  }
+}
+
+test top_up_raises_what_unlocks() {
+  let datum = StreamDatum { ..month(), top_up: salary }
+  schedule.unlocked(datum, 3 * day) == 600_000_000
+}
+
+// --- open --------------------------------------------------------------------
+
+fn open_tx(datum: StreamDatum) -> Transaction {
+  Transaction {
+    ..placeholder,
+    inputs: [
+      Input {
+        output_reference: seed(),
+        output: at(VerificationKey(employer), assets.zero),
+      },
+    ],
+    outputs: [stream_output(datum, datum.salary, name())],
+    mint: assets.from_asset(script, name(), 1),
+    extra_signatories: [employer],
+  }
+}
+
+fn opens(tx: Transaction) -> Bool {
+  stream.validate_open(seed(), script, tx)
+}
+
+test open_funded_stream() {
+  opens(open_tx(month()))
+}
+
+test open_batch_of_two() {
+  let second = stream.token_name(seed(), 1)
+  let tx = open_tx(month())
+  opens(
+    Transaction {
+      ..tx,
+      outputs: list.concat(
+        tx.outputs,
+        [stream_output(month(), salary, second)],
+      ),
+      mint: assets.add(tx.mint, script, second, 1),
+    },
+  )
+}
+
+test open_rejects_underfunding() {
+  let tx = open_tx(month())
+  !opens(
+    Transaction {
+      ..tx,
+      outputs: [stream_output(month(), salary - 1, name())],
+    },
+  )
+}
+
+test open_rejects_a_missing_employer_signature() {
+  !opens(Transaction { ..open_tx(month()), extra_signatories: [worker] })
+}
+
+test open_rejects_pay_already_claimed() {
+  !opens(open_tx(StreamDatum { ..month(), claimed: -1 }))
+}
+
+test open_rejects_a_forged_advance() {
+  let advance = Some(Advance { amount: 1, fee: 1, due_time: 0 })
+  !opens(open_tx(StreamDatum { ..month(), advance }))
+}
+
+test open_rejects_a_longer_starting_interval() {
+  !opens(open_tx(StreamDatum { ..month(), interval_days: 14 }))
+}
+
+test open_rejects_an_extra_token() {
+  let tx = open_tx(month())
+  !opens(Transaction { ..tx, mint: assets.add(tx.mint, script, "extra", 1) })
+}
+
+test open_rejects_an_unspent_seed() {
+  !opens(Transaction { ..open_tx(month()), inputs: [] })
+}
+
+// --- claim -------------------------------------------------------------------
+
+fn stream_input(datum: StreamDatum) -> Input {
+  Input {
+    output_reference: own_ref(),
+    output: stream_output(datum, schedule.total(datum) - datum.claimed, name()),
+  }
+}
+
+fn claim_tx(datum: StreamDatum, amount: Int, now: Int) -> Transaction {
+  let held = schedule.total(datum) - datum.claimed
+  let next =
+    StreamDatum { ..datum, claimed: datum.claimed + amount, advance: None }
+  Transaction {
+    ..placeholder,
+    inputs: [stream_input(datum)],
+    outputs: [stream_output(next, held - amount, name())],
+    validity_range: interval.after(now),
+    extra_signatories: [worker],
+  }
+}
+
+fn claims(datum: StreamDatum, amount: Int, tx: Transaction) -> Bool {
+  stream.validate_claim(datum, amount, own_ref(), tx)
+}
+
+test claim_unlocked_pay() {
+  claims(month(), 300_000_000, claim_tx(month(), 300_000_000, 3 * day))
+}
+
+test claim_part_of_unlocked_pay() {
+  claims(month(), 1, claim_tx(month(), 1, 3 * day))
+}
+
+test claim_rejects_more_than_unlocked() {
+  !claims(month(), 300_000_001, claim_tx(month(), 300_000_001, 3 * day))
+}
+
+test claim_rejects_pay_already_claimed() {
+  let datum = StreamDatum { ..month(), claimed: 300_000_000 }
+  !claims(datum, 1, claim_tx(datum, 1, 3 * day))
+}
+
+test claim_rejects_another_signer() {
+  let tx = claim_tx(month(), 100, 3 * day)
+  !claims(month(), 100, Transaction { ..tx, extra_signatories: [employer] })
+}
+
+test claim_rejects_a_short_remainder() {
+  let tx = claim_tx(month(), 100, 3 * day)
+  let next = StreamDatum { ..month(), claimed: 100 }
+  let short = stream_output(next, salary - 101, name())
+  !claims(month(), 100, Transaction { ..tx, outputs: [short] })
+}
+
+test claim_rejects_a_rewritten_datum() {
+  let tx = claim_tx(month(), 100, 3 * day)
+  let next = StreamDatum { ..month(), claimed: 100, worker: employer }
+  let forged = stream_output(next, salary - 100, name())
+  !claims(month(), 100, Transaction { ..tx, outputs: [forged] })
+}
+
+test claim_rejects_a_changed_stake_credential() {
+  let tx = claim_tx(month(), 100, 3 * day)
+  expect [output] = tx.outputs
+  let moved =
+    Output {
+      ..output,
+      address: Address {
+        ..output.address,
+        stake_credential: Some(address.Inline(VerificationKey(worker))),
+      },
+    }
+  !claims(month(), 100, Transaction { ..tx, outputs: [moved] })
+}
+
+test claim_rejects_an_added_token() {
+  let tx = claim_tx(month(), 100, 3 * day)
+  expect [output] = tx.outputs
+  let dusted =
+    Output { ..output, value: assets.add(output.value, pool, "dust", 1) }
+  !claims(month(), 100, Transaction { ..tx, outputs: [dusted] })
+}
+
+test claim_rejects_taking_the_deposit() {
+  let tx = claim_tx(month(), 100, 3 * day)
+  expect [output] = tx.outputs
+  let less = Output { ..output, value: assets.add(output.value, "", "", -1) }
+  !claims(month(), 100, Transaction { ..tx, outputs: [less] })
+}
+
+test claim_rejects_a_second_stream_input() fail {
+  let tx = claim_tx(month(), 100, 3 * day)
+  let other =
+    Input { ..stream_input(month()), output_reference: seed() }
+  claims(
+    month(),
+    100,
+    Transaction { ..tx, inputs: [stream_input(month()), other] },
+  )
+}
+
+fn final_claim_tx(returned: Int) -> Transaction {
+  Transaction {
+    ..claim_tx(month(), salary, 31 * day),
+    outputs: [at(VerificationKey(employer), assets.from_lovelace(returned))],
+    mint: assets.from_asset(script, name(), -1),
+  }
+}
+
+test final_claim_closes_the_stream() {
+  claims(month(), salary, final_claim_tx(deposit))
+}
+
+test final_claim_rejects_keeping_the_deposit() {
+  !claims(month(), salary, final_claim_tx(deposit - 1))
+}
+
+test final_claim_rejects_keeping_the_token() {
+  let tx = Transaction { ..final_claim_tx(deposit), mint: assets.zero }
+  !claims(month(), salary, tx)
+}
+
+fn with_advance() -> StreamDatum {
+  let advance = Advance { amount: 100, fee: 2, due_time: day }
+  StreamDatum { ..month(), advance: Some(advance) }
+}
+
+fn repaying_tx(repaid: Int) -> Transaction {
+  let tx = claim_tx(with_advance(), 1_000, 3 * day)
+  Transaction {
+    ..tx,
+    outputs: list.concat(tx.outputs, [at(Script(pool), tokens(repaid))]),
+  }
+}
+
+test claim_repays_the_advance() {
+  claims(with_advance(), 1_000, repaying_tx(102))
+}
+
+test claim_rejects_a_short_repayment() {
+  !claims(with_advance(), 1_000, repaying_tx(101))
+}
+
+test claim_rejects_less_than_the_debt() {
+  let tx = claim_tx(with_advance(), 101, 3 * day)
+  let repaid = at(Script(pool), tokens(102))
+  !claims(
+    with_advance(),
+    101,
+    Transaction { ..tx, outputs: list.concat(tx.outputs, [repaid]) },
+  )
+}
+
+// --- cancel ------------------------------------------------------------------
+
+fn cancel_tx(datum: StreamDatum, to_worker: Int, now: Int) -> Transaction {
+  Transaction {
+    ..placeholder,
+    inputs: [stream_input(datum)],
+    outputs: [at(VerificationKey(worker), tokens(to_worker))],
+    mint: assets.from_asset(script, name(), -1),
+    validity_range: interval.before(now),
+    extra_signatories: [employer],
+  }
+}
+
+fn cancels(datum: StreamDatum, tx: Transaction) -> Bool {
+  stream.validate_cancel(datum, own_ref(), tx)
+}
+
+test cancel_pays_accrued_pay_by_the_second() {
+  // Half a day into day 11, whatever the interval.
+  let datum = StreamDatum { ..month(), interval_days: 14 }
+  cancels(datum, cancel_tx(datum, 1_050_000_000, 10 * day + day / 2))
+}
+
+test cancel_rejects_underpaying_the_worker() {
+  !cancels(month(), cancel_tx(month(), 999_999_999, 10 * day))
+}
+
+test cancel_counts_what_was_claimed() {
+  let datum = StreamDatum { ..month(), claimed: 300_000_000 }
+  cancels(datum, cancel_tx(datum, 700_000_000, 10 * day))
+}
+
+test cancel_before_the_start_pays_nothing() {
+  cancels(month(), cancel_tx(month(), 0, -1))
+}
+
+test cancel_rejects_another_signer() {
+  let tx = cancel_tx(month(), salary, 10 * day)
+  !cancels(month(), Transaction { ..tx, extra_signatories: [worker] })
+}
+
+// A lower bound alone would let the employer pick a time in the past.
+test cancel_rejects_a_range_without_an_end() fail {
+  let tx = cancel_tx(month(), 0, 0)
+  cancels(month(), Transaction { ..tx, validity_range: interval.after(0) })
+}
+
+test cancel_rejects_keeping_the_token() {
+  let tx = cancel_tx(month(), salary, 10 * day)
+  !cancels(month(), Transaction { ..tx, mint: assets.zero })
+}
+
+fn cancel_with_advance(to_worker: Int, to_pool: Int) -> Transaction {
+  let tx = cancel_tx(with_advance(), to_worker, 10 * day)
+  Transaction {
+    ..tx,
+    outputs: list.concat(tx.outputs, [at(Script(pool), tokens(to_pool))]),
+  }
+}
+
+test cancel_repays_the_pool_from_accrued_pay() {
+  cancels(with_advance(), cancel_with_advance(1_000_000_000 - 102, 102))
+}
+
+test cancel_rejects_skipping_the_pool() {
+  !cancels(with_advance(), cancel_with_advance(1_000_000_000, 0))
+}

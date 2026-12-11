@@ -1,21 +1,33 @@
-//// Salary stream. Not implemented: every action is rejected.
+//// Salary stream. Open, Claim and Cancel are implemented; every other action
+//// is rejected. Rules are in `kickback/stream`.
 
 use cardano/assets.{PolicyId}
 use cardano/transaction.{OutputReference, Transaction}
-use kickback/types.{StreamDatum, StreamMint, StreamRedeemer}
+use kickback/stream as rules
+use kickback/types.{
+  Cancel, Claim, Close, Open, StreamDatum, StreamMint, StreamRedeemer,
+}
 
 validator stream {
-  mint(_redeemer: StreamMint, _policy: PolicyId, _self: Transaction) {
-    False
+  mint(redeemer: StreamMint, policy: PolicyId, self: Transaction) {
+    when redeemer is {
+      Open { seed } -> rules.validate_open(seed, policy, self)
+      Close -> rules.validate_close(policy, self)
+    }
   }
 
   spend(
-    _datum: Option<StreamDatum>,
-    _redeemer: StreamRedeemer,
-    _own_ref: OutputReference,
-    _self: Transaction,
+    datum: Option<StreamDatum>,
+    redeemer: StreamRedeemer,
+    own_ref: OutputReference,
+    self: Transaction,
   ) {
-    False
+    expect Some(datum) = datum
+    when redeemer is {
+      Claim { amount } -> rules.validate_claim(datum, amount, own_ref, self)
+      Cancel -> rules.validate_cancel(datum, own_ref, self)
+      _ -> False
+    }
   }
 
   else(_) {

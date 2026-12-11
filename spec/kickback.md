@@ -4,7 +4,8 @@ Salary streams on Cardano. An employer locks a month of pay, it unlocks in steps
 the worker chooses, and the worker withdraws what has unlocked.
 
 Types: [`on-chain/lib/kickback/types.ak`](../on-chain/lib/kickback/types.ak).
-The validators are not implemented yet; each one currently rejects everything.
+Opening, `Claim` and `Cancel` are implemented. Every other action is rejected
+until it is built.
 
 ## Actors
 
@@ -75,11 +76,15 @@ payroll). For each stream token minted:
 
 - `seed` is spent, and the token name is derived from it.
 - The token goes to its own output at the `stream` script with an inline datum.
+  Its name is `blake2b_256(cbor(seed) ++ output index as 2 bytes)`.
+- Every output at the `stream` script is a new stream, and no stream is spent in
+  the same transaction.
 - The employer in that datum authorizes the transaction.
 - `salary > 0`, `start_time < end_time`, `day_length > 0`.
 - `interval_days = 1`, `claimed = 0`, `top_up = 0`, no advance, not opted in,
   `yield_principal = 0`.
-- The pay token is not ada, and the output holds `salary` of it.
+- The pay token is not ada. The output holds exactly `salary` of it, the stream
+  token and ada, with no reference script.
 
 Mint redeemer `Close` only burns, and requires a stream input being spent.
 
