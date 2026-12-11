@@ -61,6 +61,45 @@ pub fn validate_close(policy: PolicyId, tx: Transaction) -> Bool {
   )
 }
 
+/// `SetInterval`: the worker picks how often pay unlocks, during the first three
+/// days of the period.
+pub fn validate_set_interval(
+  datum: StreamDatum,
+  interval_days: Int,
+  own_ref: OutputReference,
+  tx: Transaction,
+) -> Bool {
+  let (own, script) = own_stream(own_ref, tx)
+  let name = stream_name(own, script)
+  // The window must still be open at the latest time the transaction allows.
+  expect Finite(latest) = tx.validity_range.upper_bound.bound_type
+  // Yield needs an interval of at least 7 days.
+  let short = interval_days < 7
+  let next =
+    StreamDatum {
+      ..datum,
+      interval_days,
+      yield_opt_in: datum.yield_opt_in && !short,
+    }
+
+  and {
+    list.has(tx.extra_signatories, datum.worker)?,
+    (latest < datum.start_time + 3 * datum.day_length)?,
+    list.has([1, 3, 7, 14], interval_days)?,
+    (datum.advance == None)?,
+    (!short || datum.yield_principal == 0)?,
+    continues(
+      own,
+      script,
+      name,
+      datum,
+      next,
+      assets.quantity_of(own.value, datum.pay_policy, datum.pay_name),
+      tx,
+    )?,
+  }
+}
+
 /// `Claim`: the worker withdraws `amount` of unlocked pay. Any open advance is
 /// repaid out of it.
 pub fn validate_claim(

@@ -4,7 +4,7 @@ Salary streams on Cardano. An employer locks a month of pay, it unlocks in steps
 the worker chooses, and the worker withdraws what has unlocked.
 
 Types: [`on-chain/lib/kickback/types.ak`](../on-chain/lib/kickback/types.ak).
-Opening, `Claim` and `Cancel` are implemented. Every other action is rejected
+Opening, `SetInterval`, `Claim` and `Cancel` are implemented. Every other action is rejected
 until it is built.
 
 ## Actors

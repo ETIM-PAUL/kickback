@@ -195,6 +195,146 @@ test open_rejects_an_unspent_seed() {
   !opens(Transaction { ..open_tx(month()), inputs: [] })
 }
 
+// --- set interval ------------------------------------------------------------
+
+fn interval_tx(datum: StreamDatum, next: StreamDatum, latest: Int) -> Transaction {
+  Transaction {
+    ..placeholder,
+    inputs: [stream_input(datum)],
+    outputs: [
+      stream_output(next, schedule.total(datum) - datum.claimed, name()),
+    ],
+    validity_range: interval.before(latest),
+    extra_signatories: [worker],
+  }
+}
+
+fn picks(datum: StreamDatum, days: Int, latest: Int) -> Bool {
+  let next = StreamDatum { ..datum, interval_days: days }
+  stream.validate_set_interval(
+    datum,
+    days,
+    own_ref(),
+    interval_tx(datum, next, latest),
+  )
+}
+
+test interval_can_be_each_allowed_choice() {
+  and {
+    picks(month(), 1, day),
+    picks(month(), 3, day),
+    picks(month(), 7, day),
+    picks(month(), 14, day),
+  }
+}
+
+test interval_rejects_other_choices() {
+  and {
+    !picks(month(), 0, day),
+    !picks(month(), 2, day),
+    !picks(month(), 30, day),
+  }
+}
+
+test interval_window_is_the_first_three_days() {
+  and {
+    picks(month(), 7, 3 * day - 1),
+    !picks(month(), 7, 3 * day),
+    !picks(month(), 7, 20 * day),
+  }
+}
+
+test interval_window_follows_a_demo_day() {
+  let datum = StreamDatum { ..month(), day_length: 60_000, end_time: 1_860_000 }
+  and {
+    picks(datum, 7, 179_999),
+    !picks(datum, 7, 180_000),
+  }
+}
+
+test interval_rejects_a_range_without_an_end() fail {
+  let next = StreamDatum { ..month(), interval_days: 7 }
+  let tx = interval_tx(month(), next, day)
+  stream.validate_set_interval(
+    month(),
+    7,
+    own_ref(),
+    Transaction { ..tx, validity_range: interval.after(0) },
+  )
+}
+
+test interval_rejects_another_signer() {
+  let next = StreamDatum { ..month(), interval_days: 7 }
+  let tx = interval_tx(month(), next, day)
+  !stream.validate_set_interval(
+    month(),
+    7,
+    own_ref(),
+    Transaction { ..tx, extra_signatories: [employer] },
+  )
+}
+
+test interval_rejects_other_datum_changes() {
+  let next = StreamDatum { ..month(), interval_days: 7, salary: 1 }
+  !stream.validate_set_interval(
+    month(),
+    7,
+    own_ref(),
+    interval_tx(month(), next, day),
+  )
+}
+
+test interval_rejects_taking_pay() {
+  let next = StreamDatum { ..month(), interval_days: 7 }
+  let tx = interval_tx(month(), next, day)
+  !stream.validate_set_interval(
+    month(),
+    7,
+    own_ref(),
+    Transaction { ..tx, outputs: [stream_output(next, salary - 1, name())] },
+  )
+}
+
+test interval_rejects_an_open_advance() {
+  !picks(with_advance(), 7, day)
+}
+
+test interval_under_seven_days_clears_the_yield_choice() {
+  let datum = StreamDatum { ..month(), interval_days: 7, yield_opt_in: True }
+  let next = StreamDatum { ..datum, interval_days: 3, yield_opt_in: False }
+  let tx = interval_tx(datum, next, day)
+  and {
+    stream.validate_set_interval(datum, 3, own_ref(), tx),
+    // Keeping the choice is not allowed.
+    !picks(datum, 3, day),
+    picks(datum, 14, day),
+  }
+}
+
+test interval_stays_long_while_funds_earn_yield() {
+  let datum =
+    StreamDatum {
+      ..month(),
+      interval_days: 7,
+      yield_opt_in: True,
+      yield_principal: 1,
+    }
+  and {
+    picks(datum, 14, day),
+    !picks(datum, 1, day),
+  }
+}
+
+// Claimed daily on day 2, then moved to 14-day unlocks: nothing more is due
+// until the unlocked amount passes what was already claimed.
+test claim_waits_after_a_longer_interval() {
+  let datum = StreamDatum { ..month(), interval_days: 14, claimed: 200_000_000 }
+  and {
+    !claims(datum, 1, claim_tx(datum, 1, 3 * day)),
+    claims(datum, 1_200_000_000, claim_tx(datum, 1_200_000_000, 14 * day)),
+  }
+}
+
 // --- claim -------------------------------------------------------------------
 
 fn stream_input(datum: StreamDatum) -> Input {
