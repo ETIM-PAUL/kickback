@@ -63,10 +63,7 @@ fn name() -> ByteArray {
 
 fn at(credential: Credential, value: Assets) -> Output {
   Output {
-    address: Address {
-      payment_credential: credential,
-      stake_credential: None,
-    },
+    address: Address { payment_credential: credential, stake_credential: None },
     value,
     datum: transaction.NoDatum,
     reference_script: None,
@@ -79,10 +76,9 @@ fn tokens(amount: Int) -> Assets {
 
 /// A stream UTxO holding `amount` of the pay token and its stream token.
 fn stream_output(datum: StreamDatum, amount: Int, token: ByteArray) -> Output {
-  let value =
-    assets.from_lovelace(deposit)
-      |> assets.merge(tokens(amount))
-      |> assets.add(script, token, 1)
+  let value = assets.from_lovelace(deposit)
+    |> assets.merge(tokens(amount))
+    |> assets.add(script, token, 1)
   Output { ..at(Script(script), value), datum: InlineDatum(datum) }
 }
 
@@ -150,10 +146,7 @@ test open_batch_of_two() {
   opens(
     Transaction {
       ..tx,
-      outputs: list.concat(
-        tx.outputs,
-        [stream_output(month(), salary, second)],
-      ),
+      outputs: list.concat(tx.outputs, [stream_output(month(), salary, second)]),
       mint: assets.add(tx.mint, script, second, 1),
     },
   )
@@ -162,10 +155,7 @@ test open_batch_of_two() {
 test open_rejects_underfunding() {
   let tx = open_tx(month())
   !opens(
-    Transaction {
-      ..tx,
-      outputs: [stream_output(month(), salary - 1, name())],
-    },
+    Transaction { ..tx, outputs: [stream_output(month(), salary - 1, name())] },
   )
 }
 
@@ -197,7 +187,11 @@ test open_rejects_an_unspent_seed() {
 
 // --- set interval ------------------------------------------------------------
 
-fn interval_tx(datum: StreamDatum, next: StreamDatum, latest: Int) -> Transaction {
+fn interval_tx(
+  datum: StreamDatum,
+  next: StreamDatum,
+  latest: Int,
+) -> Transaction {
   Transaction {
     ..placeholder,
     inputs: [stream_input(datum)],
@@ -312,13 +306,12 @@ test interval_under_seven_days_clears_the_yield_choice() {
 }
 
 test interval_stays_long_while_funds_earn_yield() {
-  let datum =
-    StreamDatum {
-      ..month(),
-      interval_days: 7,
-      yield_opt_in: True,
-      yield_principal: 1,
-    }
+  let datum = StreamDatum {
+    ..month(),
+    interval_days: 7,
+    yield_opt_in: True,
+    yield_principal: 1,
+  }
   and {
     picks(datum, 14, day),
     !picks(datum, 1, day),
@@ -346,8 +339,11 @@ fn stream_input(datum: StreamDatum) -> Input {
 
 fn claim_tx(datum: StreamDatum, amount: Int, now: Int) -> Transaction {
   let held = schedule.total(datum) - datum.claimed
-  let next =
-    StreamDatum { ..datum, claimed: datum.claimed + amount, advance: None }
+  let next = StreamDatum {
+    ..datum,
+    claimed: datum.claimed + amount,
+    advance: None,
+  }
   Transaction {
     ..placeholder,
     inputs: [stream_input(datum)],
@@ -400,22 +396,23 @@ test claim_rejects_a_rewritten_datum() {
 test claim_rejects_a_changed_stake_credential() {
   let tx = claim_tx(month(), 100, 3 * day)
   expect [output] = tx.outputs
-  let moved =
-    Output {
-      ..output,
-      address: Address {
-        ..output.address,
-        stake_credential: Some(address.Inline(VerificationKey(worker))),
-      },
-    }
+  let moved = Output {
+    ..output,
+    address: Address {
+      ..output.address,
+      stake_credential: Some(address.Inline(VerificationKey(worker))),
+    },
+  }
   !claims(month(), 100, Transaction { ..tx, outputs: [moved] })
 }
 
 test claim_rejects_an_added_token() {
   let tx = claim_tx(month(), 100, 3 * day)
   expect [output] = tx.outputs
-  let dusted =
-    Output { ..output, value: assets.add(output.value, pool, "dust", 1) }
+  let dusted = Output {
+    ..output,
+    value: assets.add(output.value, pool, "dust", 1),
+  }
   !claims(month(), 100, Transaction { ..tx, outputs: [dusted] })
 }
 
@@ -428,8 +425,7 @@ test claim_rejects_taking_the_deposit() {
 
 test claim_rejects_a_second_stream_input() fail {
   let tx = claim_tx(month(), 100, 3 * day)
-  let other =
-    Input { ..stream_input(month()), output_reference: seed() }
+  let other = Input { ..stream_input(month()), output_reference: seed() }
   claims(
     month(),
     100,
@@ -557,12 +553,125 @@ test cancel_rejects_skipping_the_pool() {
   !cancels(with_advance(), cancel_with_advance(1_000_000_000, 0))
 }
 
+// --- top up ------------------------------------------------------------------
+
+const bonus = 310_000_000
+
+fn top_up_tx(
+  datum: StreamDatum,
+  next: StreamDatum,
+  added: Int,
+  latest: Int,
+) -> Transaction {
+  Transaction {
+    ..placeholder,
+    inputs: [stream_input(datum)],
+    outputs: [
+      stream_output(next, schedule.total(datum) - datum.claimed + added, name()),
+    ],
+    validity_range: interval.before(latest),
+    extra_signatories: [employer],
+  }
+}
+
+/// The honest top-up of `amount`, made at `latest`.
+fn tops_up(datum: StreamDatum, amount: Int, latest: Int) -> Bool {
+  let next = StreamDatum { ..datum, top_up: datum.top_up + amount }
+  stream.validate_top_up(
+    datum,
+    amount,
+    own_ref(),
+    top_up_tx(datum, next, amount, latest),
+  )
+}
+
+/// A top-up of `bonus` where the transaction is `tx` instead.
+fn rejects_top_up(tx: Transaction) -> Bool {
+  !stream.validate_top_up(month(), bonus, own_ref(), tx)
+}
+
+fn bonus_tx() -> Transaction {
+  top_up_tx(month(), StreamDatum { ..month(), top_up: bonus }, bonus, day)
+}
+
+test top_up_adds_pay() {
+  tops_up(month(), bonus, 10 * day)
+}
+
+test top_up_adds_to_an_earlier_one() {
+  tops_up(
+    StreamDatum { ..month(), top_up: bonus, claimed: 100 },
+    bonus,
+    10 * day,
+  )
+}
+
+test top_up_rejects_nothing_added() {
+  and {
+    !tops_up(month(), 0, day),
+    !tops_up(month(), -1, day),
+  }
+}
+
+test top_up_stops_when_the_period_ends() {
+  and {
+    tops_up(month(), bonus, 31 * day - 1),
+    !tops_up(month(), bonus, 31 * day),
+  }
+}
+
+test top_up_rejects_a_range_without_an_end() fail {
+  let tx = bonus_tx()
+  !rejects_top_up(Transaction { ..tx, validity_range: interval.after(0) })
+}
+
+test top_up_rejects_another_signer() {
+  rejects_top_up(Transaction { ..bonus_tx(), extra_signatories: [worker] })
+}
+
+test top_up_rejects_short_funding() {
+  let next = StreamDatum { ..month(), top_up: bonus }
+  rejects_top_up(top_up_tx(month(), next, bonus - 1, day))
+}
+
+test top_up_rejects_a_moved_end_date() {
+  let next = StreamDatum { ..month(), top_up: bonus, end_time: 62 * day }
+  rejects_top_up(top_up_tx(month(), next, bonus, day))
+}
+
+test top_up_rejects_a_changed_claim_count() {
+  let next = StreamDatum { ..month(), top_up: bonus, claimed: bonus }
+  rejects_top_up(top_up_tx(month(), next, bonus, day))
+}
+
+test top_up_rejects_an_unrecorded_amount() {
+  rejects_top_up(top_up_tx(month(), month(), bonus, day))
+}
+
+test cancel_includes_the_top_up() {
+  // Ten days of 31 into a 3,410 USDCx total.
+  let datum = StreamDatum { ..month(), top_up: bonus }
+  and {
+    cancels(datum, cancel_tx(datum, 1_100_000_000, 10 * day)),
+    !cancels(datum, cancel_tx(datum, 1_099_999_999, 10 * day)),
+  }
+}
+
+test final_claim_includes_the_top_up() {
+  let datum = StreamDatum { ..month(), top_up: bonus }
+  let tx = Transaction {
+    ..claim_tx(datum, salary + bonus, 31 * day),
+    outputs: [at(VerificationKey(employer), assets.from_lovelace(deposit))],
+    mint: assets.from_asset(script, name(), -1),
+  }
+  claims(datum, salary + bonus, tx)
+}
+
 // The off-chain builders must derive the same name: see stream.test.ts.
 test token_name_matches_off_chain() {
-  let seed =
-    OutputReference {
-      transaction_id: #"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      output_index: 3,
-    }
+  let seed = OutputReference {
+    transaction_id: #"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    output_index: 3,
+  }
   stream.token_name(seed, 1) == #"cb80bb04b23073d3b41c63714f07bbdb9dfb34e752f56015875a8493ec12ccd0"
 }

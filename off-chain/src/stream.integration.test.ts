@@ -21,7 +21,7 @@ import { resolveNetwork, waitForTx, waitUntil } from "./node.js";
 import { chainTime } from "./settings.js";
 import * as stream from "./stream.js";
 
-// Open, set interval, claim and cancel real streams on a local devnet. Gated
+// Open, set interval, claim, top up and cancel real streams on a local devnet. Gated
 // like contract.integration.test.ts: it skips without a devnet.
 
 for (const path of ["../.env", ".env.local", ".env"]) {
@@ -35,9 +35,10 @@ const canRun = indexerUrl !== "" && hasBundledBlueprint();
 // A "day" of 20 s gives a 60 s interval window and a first 3-day unlock at 60 s.
 const DAY = 20_000;
 const SALARY = 3_100_000_000n;
+const BONUS = 310_000_000n;
 
 (canRun ? describe : describe.skip)("Streams on a Yaci devnet", () => {
-  it("opens a batch, changes an interval, claims and cancels", async () => {
+  it("opens a batch, changes an interval, claims, tops up and cancels", async () => {
     const provider = new YaciProvider(indexerUrl, adminUrl);
 
     const newWallet = async () => {
@@ -181,8 +182,20 @@ const SALARY = 3_100_000_000n;
       ),
     ).rejects.toThrow();
 
-    // --- a final claim closes the stream and returns the deposit -------------
+    // --- a stream that has ended takes no more top-ups -----------------------
     await waitUntil(provider, short.endTime + 2000);
+    await expect(
+      builder.build(
+        stream.topUpParts({
+          utxo: brief,
+          amount: BONUS,
+          until: (await chainTime(provider)) + 30_000,
+        }),
+        { payer: employer.wallet },
+      ),
+    ).rejects.toThrow();
+
+    // --- a final claim closes the stream and returns the deposit -------------
     const employerAda = await balance(employer.address, "lovelace");
     await send(
       stream.claimParts({
@@ -198,18 +211,37 @@ const SALARY = 3_100_000_000n;
       employerAda + stream.DEFAULT_DEPOSIT,
     );
 
+    // --- top up --------------------------------------------------------------
+    const topUpHash = await send(
+      stream.topUpParts({
+        utxo: toCancel,
+        amount: BONUS,
+        until: (await chainTime(provider)) + 30_000,
+      }),
+      employer.wallet,
+    );
+    const raised = await next(topUpHash);
+    expect(stream.parseDatum(raised).topUp).toBe(BONUS);
+    expect(stream.parseDatum(raised).endTime).toBe(base.endTime);
+    expect(await balance(monthly.output.address, unit)).toBe(
+      2n * SALARY - claimable + BONUS,
+    );
+
     // --- cancel --------------------------------------------------------------
+    // The worker's share is worked out on salary plus bonus.
     const until = (await chainTime(provider)) + 30_000;
-    const payout = stream.cancelPayout(stream.parseDatum(toCancel), until);
+    const payout = stream.cancelPayout(stream.parseDatum(raised), until);
     expect(payout).toBeGreaterThan(0n);
     const before = await balance(worker.address, unit);
     const employerPay = await balance(employer.address, unit);
     await send(
-      stream.cancelParts({ utxo: toCancel, until, workerAddress: worker.address }),
+      stream.cancelParts({ utxo: raised, until, workerAddress: worker.address }),
       employer.wallet,
     );
     expect(await balance(worker.address, unit)).toBe(before + payout);
-    expect(await balance(employer.address, unit)).toBe(employerPay + SALARY - payout);
+    expect(await balance(employer.address, unit)).toBe(
+      employerPay + SALARY + BONUS - payout,
+    );
 
     // Only the stream that is still running holds pay at the script.
     expect(await balance(monthly.output.address, unit)).toBe(SALARY - claimable);

@@ -331,6 +331,26 @@ export function claimParts(p: {
   ];
 }
 
+/** Add `amount` of pay to a running stream. The end date does not change. */
+export function topUpParts(p: {
+  utxo: UTxO;
+  amount: bigint;
+  /** POSIX ms the transaction is valid until, before the stream's end. */
+  until: number;
+}): PartEntry[] {
+  const d = parseDatum(p.utxo);
+  if (d.employer.kind !== "key") {
+    throw new Error("Script employers are not supported yet.");
+  }
+  const held = quantity(p.utxo, d.payPolicy + d.payName);
+  return [
+    spendStream(p.utxo, { alternative: 2, fields: [p.amount] }),
+    continuation(p.utxo, { ...d, topUp: d.topUp + p.amount }, held + p.amount),
+    guard.pubKey({ keyHash: d.employer.hash }),
+    validity({ until: p.until }),
+  ];
+}
+
 /** What `cancelParts` must pay the worker if valid until `until`. */
 export function cancelPayout(d: StreamDatum, until: number): bigint {
   const due = accrued(d, until) - d.claimed - owed(d);

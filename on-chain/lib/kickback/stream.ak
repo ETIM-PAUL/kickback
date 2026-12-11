@@ -75,12 +75,11 @@ pub fn validate_set_interval(
   expect Finite(latest) = tx.validity_range.upper_bound.bound_type
   // Yield needs an interval of at least 7 days.
   let short = interval_days < 7
-  let next =
-    StreamDatum {
-      ..datum,
-      interval_days,
-      yield_opt_in: datum.yield_opt_in && !short,
-    }
+  let next = StreamDatum {
+    ..datum,
+    interval_days,
+    yield_opt_in: datum.yield_opt_in && !short,
+  }
 
   and {
     list.has(tx.extra_signatories, datum.worker)?,
@@ -142,6 +141,39 @@ pub fn validate_claim(
   }
 }
 
+/// `TopUp`: the employer adds `amount` to a running stream. The period stays the
+/// same, so each unlock from here on is larger.
+pub fn validate_top_up(
+  datum: StreamDatum,
+  amount: Int,
+  own_ref: OutputReference,
+  tx: Transaction,
+) -> Bool {
+  let (own, script) = own_stream(own_ref, tx)
+  let name = stream_name(own, script)
+  // The period must still be running at the latest time the transaction allows.
+  expect Finite(latest) = tx.validity_range.upper_bound.bound_type
+
+  and {
+    authorization.is_authorized(
+      datum.employer,
+      tx.extra_signatories,
+      tx.withdrawals,
+    )?,
+    (amount > 0)?,
+    (latest < datum.end_time)?,
+    continues(
+      own,
+      script,
+      name,
+      datum,
+      StreamDatum { ..datum, top_up: datum.top_up + amount },
+      assets.quantity_of(own.value, datum.pay_policy, datum.pay_name) + amount,
+      tx,
+    )?,
+  }
+}
+
 /// `Cancel`: the employer closes the stream. The worker receives everything
 /// accrued, less any open advance, which goes to the pool.
 pub fn validate_cancel(
@@ -171,10 +203,7 @@ pub fn validate_cancel(
 
 /// The input being spent and this script's hash. Only one stream may be spent
 /// per transaction, so one output can never satisfy two streams.
-fn own_stream(
-  own_ref: OutputReference,
-  tx: Transaction,
-) -> (Output, ScriptHash) {
+fn own_stream(own_ref: OutputReference, tx: Transaction) -> (Output, ScriptHash) {
   expect Some(input) = transaction.find_input(tx.inputs, own_ref)
   expect Script(script) = input.output.address.payment_credential
   expect count_inputs(tx.inputs, script) == 1
@@ -259,11 +288,10 @@ fn continues(
   pay: Int,
   tx: Transaction,
 ) -> Bool {
-  expect [output] =
-    list.filter(
-      tx.outputs,
-      fn(output) { output.address.payment_credential == Script(script) },
-    )
+  expect [output] = list.filter(
+    tx.outputs,
+    fn(output) { output.address.payment_credential == Script(script) },
+  )
   expect InlineDatum(data) = output.datum
   expect found: StreamDatum = data
 

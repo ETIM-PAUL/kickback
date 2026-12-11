@@ -4,7 +4,7 @@ Salary streams on Cardano. An employer locks a month of pay, it unlocks in steps
 the worker chooses, and the worker withdraws what has unlocked.
 
 Types: [`on-chain/lib/kickback/types.ak`](../on-chain/lib/kickback/types.ak).
-Opening, `SetInterval`, `Claim` and `Cancel` are implemented. Every other action is rejected
+Opening, `SetInterval`, `Claim`, `TopUp` and `Cancel` are implemented. Every other action is rejected
 until it is built.
 
 ## Actors
@@ -106,7 +106,7 @@ advance, or 0.
 | --- | --- | --- | --- |
 | `SetInterval` | worker | upper < `start_time` + 3 days. Interval is 1, 3, 7 or 14. No open advance. Under 7 requires `yield_principal = 0`. Value unchanged. | `interval_days`; `yield_opt_in` false if under 7 |
 | `Claim { amount }` | worker | `owed <= amount <= unlocked(lower) - claimed`. Pay token falls by `amount`. The pool receives `owed`. | `claimed += amount`, advance cleared |
-| `TopUp { amount }` | employer | `amount > 0`, upper < `end_time`. Pay token grows by `amount`. | `top_up += amount` |
+| `TopUp { amount }` | employer | `amount > 0`, upper < `end_time`. Pay token grows by exactly `amount`. | `top_up += amount` |
 | `Cancel` | employer | See below. Closes the stream. | none |
 | `TakeAdvance { amount, fee }` | worker | See below. Value unchanged. | `advance` set |
 | `Repay` | anyone | lower >= `advance.due_time`, `owed <= unlocked(lower) - claimed`. The pool receives `owed`. | `claimed += owed`, advance cleared |
@@ -115,6 +115,10 @@ advance, or 0.
 
 **Final claim.** If `claimed + amount = total`, the stream token is burned, there
 is no continuing output, and the employer receives at least the input's ada.
+
+**TopUp.** The bonus counts as if it had been there from the start, so a bonus
+of 310 added on day 10 of 31 raises accrued pay by 100 at once. A worker can
+claim that share if a boundary has passed.
 
 **Cancel.** With `due = accrued(upper) - claimed`: the worker receives at least
 `due - owed`, the pool at least `owed`, and the stream token is burned. The
