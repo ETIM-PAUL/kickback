@@ -8,7 +8,7 @@ source = "github"
 
 [[requirements]]
 name = "input-output-hk/contracts-library-aiken"
-version = "v0.1.0"
+version = "14845802e638f57c1a241a667fcc3fda1ba042fe"
 source = "github"
 
 [[packages]]
@@ -19,7 +19,7 @@ source = "github"
 
 [[packages]]
 name = "input-output-hk/contracts-library-aiken"
-version = "v0.1.0"
+version = "14845802e638f57c1a241a667fcc3fda1ba042fe"
 requirements = []
 source = "github"
 

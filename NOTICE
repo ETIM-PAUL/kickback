@@ -1,0 +1,26 @@
+Kickback
+Third-party code and libraries used by this project.
+
+Project scaffold
+  cardano-init 0.6.1 (Apache-2.0)
+  https://github.com/input-output-hk/cardano-init
+  Generated the initial commit, including the gift-card example validators,
+  transactions and tests.
+
+contracts-library (Apache-2.0, pre-release, not audited)
+  https://github.com/input-output-hk/contracts-library
+  On-chain:  input-output-hk/contracts-library-aiken v0.2.0,
+             commit 14845802e638f57c1a241a667fcc3fda1ba042fe
+             - contracts_library/vesting/linear: vested_quantity,
+               bundle_well_formed, validate_cancel
+             - contracts_library/vesting/types: VestedAsset, VestingDatum
+             - contracts_library/settings (used by the gift-card example)
+  Off-chain: @contracts-library/meshjs 0.2.0
+             - lockParts, claimParts, cancelParts, vestedQuantity,
+               vestingScript, vestingScriptAddress
+             - Settings protocol (used by the gift-card example)
+  The library code is used unmodified.
+
+Other libraries
+  aiken-lang/stdlib v4.0.0 (Apache-2.0)  https://github.com/aiken-lang/stdlib
+  @meshsdk/core 2.0.1 (Apache-2.0)       https://github.com/MeshJS/mesh

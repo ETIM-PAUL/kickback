@@ -18,9 +18,10 @@ source = "github"
 # Beta: pre-release and not audited; behavior may change between v0.x versions.
 # Bump together with @contracts-library/meshjs in ../off-chain/package.json:
 # the off-chain package ships the Settings validator this code reads.
+# Pinned to the commit tagged v0.2.0.
 [[dependencies]]
 name = "input-output-hk/contracts-library-aiken"
-version = "v0.1.0"
+version = "14845802e638f57c1a241a667fcc3fda1ba042fe"
 source = "github"
 
 [config]
