@@ -23,3 +23,14 @@ off-chain/.env
 # OS
 .DS_Store
 Thumbs.db
+
+# Local planning notes
+docs/
+Streaming pay on Cardano — full breakdown.md
+
+# Local build and devnet output
+blueprint/plutus.json
+on-chain/plutus.json
+devnet/logs/
+devnet/yaci-cli.history
+devnet/.yaci-devnet.log
