@@ -24,3 +24,14 @@ pub fn unlocked(datum: StreamDatum, now: Int) -> Int {
     accrued(datum, datum.start_time + ( now - datum.start_time ) / step * step)
   }
 }
+
+/// The first interval boundary after `now`, or the end of the period if sooner.
+pub fn next_unlock(datum: StreamDatum, now: Int) -> Int {
+  let step = datum.interval_days * datum.day_length
+  let next = datum.start_time + ( ( now - datum.start_time ) / step + 1 ) * step
+  if next < datum.end_time {
+    next
+  } else {
+    datum.end_time
+  }
+}

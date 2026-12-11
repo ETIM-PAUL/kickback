@@ -6,6 +6,7 @@
 // No Node-only dependencies, so a frontend can import this.
 import {
   applyCborEncoding,
+  applyParamsToScript,
   type Data,
   deserializeDatum,
   guard,
@@ -76,6 +77,28 @@ export function unlocked(d: StreamDatum, now: number): bigint {
   return accrued(d, d.startTime + Math.floor((now - d.startTime) / step) * step);
 }
 
+/** When an advance taken at `now` falls due (mirrors `next_unlock`). */
+export function nextUnlock(d: StreamDatum, now: number): number {
+  const step = d.intervalDays * d.dayLength;
+  const next = d.startTime + (Math.floor((now - d.startTime) / step) + 1) * step;
+  return Math.min(next, d.endTime);
+}
+
+/** The pool's minimum fee: 2%, rounded up. */
+export const advanceFee = (amount: bigint): bigint => (amount + 49n) / 50n;
+
+/** The largest advance `d` allows at `now`: loan plus fee fits what has accrued
+ * but not unlocked. Zero while an advance is open or after the period. */
+export function maxAdvance(d: StreamDatum, now: number): bigint {
+  if (d.advance || now >= d.endTime) return 0n;
+  const open = unlocked(d, now);
+  const room = accrued(d, now) - (d.claimed > open ? d.claimed : open);
+  if (room <= 0n) return 0n;
+  let amount = (room * 50n) / 51n;
+  while (amount + 1n + advanceFee(amount + 1n) <= room) amount += 1n;
+  return amount;
+}
+
 const owed = (d: StreamDatum): bigint =>
   d.advance ? d.advance.amount + d.advance.fee : 0n;
 
@@ -93,6 +116,37 @@ export function streamScript() {
 
 export function streamPolicyId(): string {
   return resolveScriptHash(streamScript().code, "V3");
+}
+
+export type Pool = {
+  /** Key hash that may withdraw. */
+  operator: string;
+  payPolicy: string;
+  payName: string;
+};
+
+export function poolScript(p: Pool) {
+  const validator = bundledBlueprint?.validators.find(
+    (v) => v.title === "advance_pool.advance_pool.spend",
+  );
+  if (!validator) {
+    throw new Error("No pool validator bundled: run `just build` first.");
+  }
+  const code = applyParamsToScript(validator.compiledCode, [
+    streamPolicyId(),
+    p.operator,
+    p.payPolicy,
+    p.payName,
+  ]);
+  return { code, version: "V3" as const };
+}
+
+/** What a stream stores in `pool`. */
+export const poolScriptHash = (p: Pool): string =>
+  resolveScriptHash(poolScript(p).code, "V3");
+
+export function poolAddress(p: Pool, networkId: number): string {
+  return serializePlutusScript(poolScript(p), undefined, networkId).address;
 }
 
 /** The stream address, delegating to the employer's stake key when given. */
@@ -348,6 +402,101 @@ export function topUpParts(p: {
     continuation(p.utxo, { ...d, topUp: d.topUp + p.amount }, held + p.amount),
     guard.pubKey({ keyHash: d.employer.hash }),
     validity({ until: p.until }),
+  ];
+}
+
+// A lower bound inside a slot is moved to the slot's edge, which would change
+// how much has accrued. Slots start on whole seconds.
+const wholeSecond = (time: number): number => Math.floor(time / 1000) * 1000;
+
+/**
+ * Borrow `amount` from the stream's pool, at most `maxAdvance(datum, from)`. The
+ * borrowed pay arrives as the payer's change.
+ */
+export function takeAdvanceParts(p: {
+  utxo: UTxO;
+  amount: bigint;
+  /** POSIX ms the transaction is valid from; accrued pay is read at it. */
+  from: number;
+  /** A pool UTxO holding at least `amount`. */
+  poolUtxo: UTxO;
+  pool: Pool;
+}): PartEntry[] {
+  const d = parseDatum(p.utxo);
+  const from = wholeSecond(p.from);
+  const fee = advanceFee(p.amount);
+  const unit = d.payPolicy + d.payName;
+  const left = quantity(p.poolUtxo, unit) - p.amount;
+  if (left < 0n) throw new Error("This pool UTxO holds less than the advance.");
+
+  const rest: Record<string, bigint> = {};
+  for (const a of p.poolUtxo.output.amount) {
+    const kept = a.unit === unit ? left : BigInt(a.quantity);
+    if (kept > 0n) rest[a.unit] = kept;
+  }
+  return [
+    spendStream(p.utxo, { alternative: 4, fields: [p.amount, fee] }),
+    continuation(
+      p.utxo,
+      { ...d, advance: { amount: p.amount, fee, dueTime: nextUnlock(d, from) } },
+      quantity(p.utxo, unit),
+    ),
+    spend.plutus({
+      utxo: p.poolUtxo,
+      script: poolScript(p.pool),
+      redeemer: { data: mConStr0([]) },
+    }),
+    output({ address: p.poolUtxo.output.address, value: rest }),
+    guard.pubKey({ keyHash: d.worker }),
+    validity({ from }),
+  ];
+}
+
+/** Settle an advance that is due. Anyone may send this. */
+export function repayParts(p: {
+  utxo: UTxO;
+  /** POSIX ms the transaction is valid from, at or after the due time. */
+  from: number;
+  poolAddress: string;
+}): PartEntry[] {
+  const d = parseDatum(p.utxo);
+  if (!d.advance) throw new Error("This stream has no open advance.");
+  const held = quantity(p.utxo, d.payPolicy + d.payName);
+  return [
+    spendStream(p.utxo, { alternative: 5, fields: [] }),
+    continuation(
+      p.utxo,
+      { ...d, claimed: d.claimed + owed(d), advance: null },
+      held - owed(d),
+    ),
+    repayment(d, p.poolAddress),
+    validity({ from: wholeSecond(p.from) }),
+  ];
+}
+
+/** Add `amount` of pay token to the pool. Anyone may. */
+export function depositParts(p: {
+  pool: Pool;
+  amount: bigint;
+  networkId: number;
+}): PartEntry[] {
+  return [
+    output({
+      address: poolAddress(p.pool, p.networkId),
+      value: { [p.pool.payPolicy + p.pool.payName]: p.amount },
+    }),
+  ];
+}
+
+/** The operator takes a whole pool UTxO back, as the payer's change. */
+export function withdrawParts(p: { pool: Pool; poolUtxo: UTxO }): PartEntry[] {
+  return [
+    spend.plutus({
+      utxo: p.poolUtxo,
+      script: poolScript(p.pool),
+      redeemer: { data: mConStr1([]) },
+    }),
+    guard.pubKey({ keyHash: p.pool.operator }),
   ];
 }
 

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { accrued, type StreamDatum, streamTokenName, unlocked } from "./stream.js";
+import {
+  accrued,
+  advanceFee,
+  maxAdvance,
+  nextUnlock,
+  type StreamDatum,
+  streamTokenName,
+  unlocked,
+} from "./stream.js";
 
 const day = 86_400_000;
 const month = {
@@ -23,6 +31,16 @@ describe("stream", () => {
     expect(unlocked(month, 14 * day)).toBe(1_400_000_000n);
     expect(unlocked(month, 30 * day)).toBe(2_800_000_000n);
     expect(unlocked(month, 31 * day)).toBe(3_100_000_000n);
+  });
+
+  it("caps an advance at the same figure as the validator", () => {
+    // The same case as advance_up_to_accrued_pay_not_yet_unlocked.
+    const datum = { ...month, intervalDays: 3, claimed: 0n, advance: null };
+    expect(maxAdvance(datum, 4.5 * day)).toBe(147_058_823n);
+    expect(advanceFee(147_058_823n)).toBe(2_941_177n);
+    expect(advanceFee(101n)).toBe(3n);
+    expect(nextUnlock(datum, 4.5 * day)).toBe(6 * day);
+    expect(nextUnlock({ ...datum, intervalDays: 14 }, 29 * day)).toBe(31 * day);
   });
 
   it("accrues by the second", () => {

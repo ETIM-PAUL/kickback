@@ -4,8 +4,8 @@ Salary streams on Cardano. An employer locks a month of pay, it unlocks in steps
 the worker chooses, and the worker withdraws what has unlocked.
 
 Types: [`on-chain/lib/kickback/types.ak`](../on-chain/lib/kickback/types.ak).
-Opening, `SetInterval`, `Claim`, `TopUp` and `Cancel` are implemented. Every other action is rejected
-until it is built.
+Everything except the yield actions and the vault is implemented. The rest is
+rejected until it is built.
 
 ## Actors
 
@@ -134,6 +134,13 @@ amount + fee <= accrued(lower) - max(unlocked(lower), claimed)
 `due_time` is the next boundary after lower, or `end_time` if sooner. The stream
 must hold at least `unlocked(due_time) - claimed`, so repayment is funded.
 
+The transaction must spend a UTxO of the stream's pool. Without this a worker
+could record a debt with no loan, and on a stream whose pool cannot be paid that
+debt would block `Cancel`.
+
+A repayment counts only if the pool can spend it: no datum hash and no reference
+script.
+
 **OptInYield.** Interval is 7 or 14, no position open, `amount > 0`, and what
 stays covers everything accruing in the next 7 days:
 
@@ -145,10 +152,12 @@ held - amount >= accrued(upper + 7 days) - claimed
 
 | Redeemer | Rules |
 | --- | --- |
-| `Lend` | One pool input. A stream input holding a stream token, naming this pool and this pay token, goes from no advance to an advance. One output returns to the pool holding at least `input - advance.amount`, with no less ada. |
+| `Lend` | One pool input. A stream input holding a stream token, naming this pool and this pay token, goes from no advance to an advance. One output returns to the same pool address with no datum or reference script, holding the input less exactly `advance.amount`, with no less ada. |
 | `Withdraw` | Signed by the operator. No stream input in the transaction. |
 
-Deposits and repayments are plain outputs to the pool address.
+Deposits and repayments are plain outputs to the pool address. Each is its own
+UTxO, and one advance draws on one UTxO, so the largest advance is the largest
+UTxO. The operator merges small ones by withdrawing and depositing again.
 
 ## Yield vault (mock, preprod only)
 

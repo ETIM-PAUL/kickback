@@ -667,6 +667,214 @@ test final_claim_includes_the_top_up() {
   claims(datum, salary + bonus, tx)
 }
 
+// --- take advance ------------------------------------------------------------
+
+// Half way through day 4, 3-day unlocks: 450 accrued, 300 unlocked.
+fn borrower() -> StreamDatum {
+  StreamDatum { ..month(), interval_days: 3 }
+}
+
+const noon = 388_800_000
+
+fn pool_input(credential: Credential) -> Input {
+  Input {
+    output_reference: OutputReference { transaction_id: #"cc", output_index: 0 },
+    output: at(credential, tokens(1_000_000_000)),
+  }
+}
+
+fn advance_tx(
+  datum: StreamDatum,
+  amount: Int,
+  fee: Int,
+  now: Int,
+  due_time: Int,
+) -> Transaction {
+  let advance = Some(Advance { amount, fee, due_time })
+  Transaction {
+    ..placeholder,
+    inputs: [stream_input(datum), pool_input(Script(pool))],
+    outputs: [
+      stream_output(
+        StreamDatum { ..datum, advance },
+        schedule.total(datum) - datum.claimed,
+        name(),
+      ),
+    ],
+    validity_range: interval.after(now),
+    extra_signatories: [worker],
+  }
+}
+
+fn borrows(datum: StreamDatum, amount: Int, fee: Int, tx: Transaction) -> Bool {
+  stream.validate_take_advance(datum, amount, fee, own_ref(), tx)
+}
+
+fn borrows_at_noon(amount: Int, fee: Int) -> Bool {
+  borrows(
+    borrower(),
+    amount,
+    fee,
+    advance_tx(borrower(), amount, fee, noon, 6 * day),
+  )
+}
+
+test advance_up_to_accrued_pay_not_yet_unlocked() {
+  // 150 accrued past the last unlock: loan plus fee fits exactly. The second
+  // case is the largest loan at 2%, which the off-chain quote must match.
+  and {
+    borrows_at_noon(147_000_000, 3_000_000),
+    borrows_at_noon(147_058_823, 2_941_177),
+    !borrows_at_noon(147_058_824, 2_941_177),
+  }
+}
+
+test advance_rejects_more_than_the_cap() {
+  !borrows_at_noon(147_000_001, 3_000_000)
+}
+
+test advance_rejects_a_low_fee() {
+  !borrows_at_noon(100_000_000, 1_999_999)
+}
+
+test advance_rejects_nothing_borrowed() {
+  and {
+    !borrows_at_noon(0, 0),
+    !borrows_at_noon(-1, 0),
+  }
+}
+
+test advance_cap_counts_pay_already_claimed() {
+  // Claimed 400 on daily unlocks, then moved to 3-day steps.
+  let datum = StreamDatum { ..borrower(), claimed: 400_000_000 }
+  and {
+    borrows(
+      datum,
+      49_000_000,
+      1_000_000,
+      advance_tx(datum, 49_000_000, 1_000_000, noon, 6 * day),
+    ),
+    !borrows(
+      datum,
+      50_000_000,
+      1_000_000,
+      advance_tx(datum, 50_000_000, 1_000_000, noon, 6 * day),
+    ),
+  }
+}
+
+test advance_is_due_at_the_period_end_if_sooner() {
+  let datum = StreamDatum { ..month(), interval_days: 14 }
+  borrows(datum, 100, 2, advance_tx(datum, 100, 2, 29 * day, 31 * day))
+}
+
+test advance_rejects_a_late_due_time() {
+  !borrows(borrower(), 100, 2, advance_tx(borrower(), 100, 2, noon, 9 * day))
+}
+
+test advance_rejects_a_second_one() {
+  !borrows(
+    with_advance(),
+    100,
+    2,
+    advance_tx(with_advance(), 100, 2, noon, 4 * day),
+  )
+}
+
+test advance_rejects_another_signer() {
+  let tx = advance_tx(borrower(), 100, 2, noon, 6 * day)
+  !borrows(
+    borrower(),
+    100,
+    2,
+    Transaction { ..tx, extra_signatories: [employer] },
+  )
+}
+
+// Recording a debt without a loan would otherwise block Cancel for a stream
+// whose pool cannot be paid.
+test advance_rejects_no_pool_input() {
+  let tx = advance_tx(borrower(), 100, 2, noon, 6 * day)
+  !borrows(
+    borrower(),
+    100,
+    2,
+    Transaction { ..tx, inputs: [stream_input(borrower())] },
+  )
+}
+
+test advance_rejects_taking_pay_from_the_stream() {
+  let tx = advance_tx(borrower(), 100, 2, noon, 6 * day)
+  expect [output] = tx.outputs
+  let less = Output {
+    ..output,
+    value: assets.add(output.value, pay, "USDCx", -1),
+  }
+  !borrows(borrower(), 100, 2, Transaction { ..tx, outputs: [less] })
+}
+
+test advance_rejects_a_range_without_a_start() fail {
+  let tx = advance_tx(borrower(), 100, 2, noon, 6 * day)
+  borrows(
+    borrower(),
+    100,
+    2,
+    Transaction { ..tx, validity_range: interval.before(noon) },
+  )
+}
+
+// --- repay -------------------------------------------------------------------
+
+// `with_advance` owes 102, due at day 1.
+fn repay_tx(now: Int, to_pool: Output) -> Transaction {
+  let next = StreamDatum { ..with_advance(), claimed: 102, advance: None }
+  Transaction {
+    ..placeholder,
+    inputs: [stream_input(with_advance())],
+    outputs: [stream_output(next, salary - 102, name()), to_pool],
+    validity_range: interval.after(now),
+  }
+}
+
+fn repays(tx: Transaction) -> Bool {
+  stream.validate_repay(with_advance(), own_ref(), tx)
+}
+
+fn to_pool(amount: Int) -> Output {
+  at(Script(pool), tokens(amount))
+}
+
+test repay_when_due_without_a_signature() {
+  repays(repay_tx(day, to_pool(102)))
+}
+
+test repay_rejects_before_the_due_time() {
+  !repays(repay_tx(day - 1, to_pool(102)))
+}
+
+test repay_rejects_a_short_repayment() {
+  !repays(repay_tx(day, to_pool(101)))
+}
+
+test repay_rejects_a_repayment_the_pool_cannot_spend() {
+  let locked = Output { ..to_pool(102), datum: transaction.DatumHash(#"dd") }
+  !repays(repay_tx(day, locked))
+}
+
+test claim_rejects_a_repayment_the_pool_cannot_spend() {
+  let tx = claim_tx(with_advance(), 1_000, 3 * day)
+  let locked = Output { ..to_pool(102), datum: transaction.DatumHash(#"dd") }
+  !claims(
+    with_advance(),
+    1_000,
+    Transaction { ..tx, outputs: list.concat(tx.outputs, [locked]) },
+  )
+}
+
+test repay_rejects_without_an_advance() fail {
+  stream.validate_repay(month(), own_ref(), claim_tx(month(), 0, day))
+}
+
 // The off-chain builders must derive the same name: see stream.test.ts.
 test token_name_matches_off_chain() {
   let seed = OutputReference {

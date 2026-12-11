@@ -4,13 +4,17 @@ import {
   type BuiltTx,
   deserializeAddress,
   ForgeScript,
+  guard,
+  mConStr1,
   mint,
   MeshWallet,
   output,
   type PartEntry,
   resolveScriptHash,
+  spend,
   stringToHex,
   TxBuilder,
+  type UTxO,
   YaciProvider,
 } from "@meshsdk/core";
 import { config as loadDotenv } from "dotenv";
@@ -21,7 +25,7 @@ import { resolveNetwork, waitForTx, waitUntil } from "./node.js";
 import { chainTime } from "./settings.js";
 import * as stream from "./stream.js";
 
-// Open, set interval, claim, top up and cancel real streams on a local devnet. Gated
+// Open, set interval, claim, top up, borrow, repay and cancel real streams on a local devnet. Gated
 // like contract.integration.test.ts: it skips without a devnet.
 
 for (const path of ["../.env", ".env.local", ".env"]) {
@@ -36,9 +40,10 @@ const canRun = indexerUrl !== "" && hasBundledBlueprint();
 const DAY = 20_000;
 const SALARY = 3_100_000_000n;
 const BONUS = 310_000_000n;
+const FLOAT = 1_000_000_000n;
 
 (canRun ? describe : describe.skip)("Streams on a Yaci devnet", () => {
-  it("opens a batch, changes an interval, claims, tops up and cancels", async () => {
+  it("opens a batch, claims, tops up, lends advances, repays and cancels", async () => {
     const provider = new YaciProvider(indexerUrl, adminUrl);
 
     const newWallet = async () => {
@@ -62,6 +67,7 @@ const BONUS = 310_000_000n;
     };
     const employer = await newWallet();
     const worker = await newWallet();
+    const operator = await newWallet();
 
     const network = await resolveNetwork(
       {
@@ -102,6 +108,21 @@ const BONUS = 310_000_000n;
       employer.wallet,
     );
 
+    // --- fund the advance pool -----------------------------------------------
+    const pool: stream.Pool = { operator: operator.keyHash, payPolicy, payName };
+    const poolAt = stream.poolAddress(pool, 0);
+    await send(
+      stream.depositParts({ pool, amount: FLOAT, networkId: 0 }),
+      employer.wallet,
+    );
+    const poolUtxo = async () => (await provider.fetchAddressUTxOs(poolAt)).sort(
+      (a, b) => {
+        const of = (u: typeof a) =>
+          BigInt(u.output.amount.find((x) => x.unit === unit)?.quantity ?? 0);
+        return Number(of(b) - of(a));
+      },
+    )[0]!;
+
     // --- open: two month-long streams and one that ends after 31 s -----------
     const utxos = await provider.fetchAddressUTxOs(employer.address);
     const seed = utxos.find((u) => u.output.amount.length === 1)!;
@@ -115,6 +136,7 @@ const BONUS = 310_000_000n;
       startTime,
       endTime: startTime + 31 * DAY,
       dayLength: DAY,
+      pool: stream.poolScriptHash(pool),
     };
     const short = { ...base, dayLength: 1000, endTime: startTime + 31_000 };
     const openHash = await send(
@@ -227,23 +249,125 @@ const BONUS = 310_000_000n;
       2n * SALARY - claimable + BONUS,
     );
 
-    // --- cancel --------------------------------------------------------------
-    // The worker's share is worked out on salary plus bonus.
+    // --- advance, repaid by the next claim -----------------------------------
+    // Half way through a day, some pay has accrued that has not unlocked.
+    const midDay = async () => {
+      const day = Math.floor(((await chainTime(provider)) - startTime) / DAY) + 1;
+      await waitUntil(provider, startTime + day * DAY + DAY / 2);
+    };
+    const borrow = async (utxo: UTxO) => {
+      await midDay();
+      const from = await chainTime(provider);
+      const amount = stream.maxAdvance(stream.parseDatum(utxo), from);
+      expect(amount).toBeGreaterThan(0n);
+      const parts = async (more: bigint) =>
+        stream.takeAdvanceParts({
+          utxo,
+          amount: amount + more,
+          from,
+          poolUtxo: await poolUtxo(),
+          pool,
+        });
+      // The validator refuses one unit more than the cap.
+      await expect(
+        builder.build(await parts(1n), { payer: worker.wallet }),
+      ).rejects.toThrow();
+      const had = await balance(worker.address, unit);
+      const result = await next(await send(await parts(0n), worker.wallet));
+      expect(await balance(worker.address, unit)).toBe(had + amount);
+      return { utxo: result, advance: stream.parseDatum(result).advance! };
+    };
+
+    const first = await borrow(raised);
+    expect(await balance(poolAt, unit)).toBe(FLOAT - first.advance.amount);
+
+    // Only the operator may take funds out of the pool.
+    // Built by hand: `withdrawParts` names the operator as signer.
+    await expect(
+      builder.build(
+        [
+          spend.plutus({
+            utxo: await poolUtxo(),
+            script: stream.poolScript(pool),
+            redeemer: { data: mConStr1([]) },
+          }),
+          guard.pubKey({ keyHash: worker.keyHash }),
+        ],
+        { payer: worker.wallet },
+      ),
+    ).rejects.toThrow();
+
+    await waitUntil(provider, first.advance.dueTime + 2000);
+    const claimFrom = await chainTime(provider);
+    const owedClaim = stream.parseDatum(first.utxo);
+    const amount = stream.unlocked(owedClaim, claimFrom) - owedClaim.claimed;
+    const repaidByClaim = await next(
+      await send(
+        stream.claimParts({
+          utxo: first.utxo,
+          amount,
+          from: claimFrom,
+          employerAddress: employer.address,
+          poolAddress: poolAt,
+        }),
+        worker.wallet,
+      ),
+    );
+    expect(stream.parseDatum(repaidByClaim).advance).toBeNull();
+    expect(await balance(poolAt, unit)).toBe(FLOAT + first.advance.fee);
+
+    // --- advance, repaid by someone else once due ----------------------------
+    const second = await borrow(repaidByClaim);
+    await waitUntil(provider, second.advance.dueTime + 2000);
+    const repaid = await next(
+      await send(
+        stream.repayParts({
+          utxo: second.utxo,
+          from: await chainTime(provider),
+          poolAddress: poolAt,
+        }),
+        operator.wallet,
+      ),
+    );
+    const fees = first.advance.fee + second.advance.fee;
+    expect(await balance(poolAt, unit)).toBe(FLOAT + fees);
+
+    // --- cancel with an advance open -----------------------------------------
+    // The worker's share is worked out on salary plus bonus, and the pool is
+    // paid out of it first.
+    const third = await borrow(repaid);
+    const open = stream.parseDatum(third.utxo);
     const until = (await chainTime(provider)) + 30_000;
-    const payout = stream.cancelPayout(stream.parseDatum(raised), until);
-    expect(payout).toBeGreaterThan(0n);
+    const payout = stream.cancelPayout(open, until);
     const before = await balance(worker.address, unit);
     const employerPay = await balance(employer.address, unit);
     await send(
-      stream.cancelParts({ utxo: raised, until, workerAddress: worker.address }),
+      stream.cancelParts({
+        utxo: third.utxo,
+        until,
+        workerAddress: worker.address,
+        poolAddress: poolAt,
+      }),
       employer.wallet,
     );
+    const owedThird = third.advance.amount + third.advance.fee;
     expect(await balance(worker.address, unit)).toBe(before + payout);
+    expect(await balance(poolAt, unit)).toBe(
+      FLOAT + fees + third.advance.fee,
+    );
     expect(await balance(employer.address, unit)).toBe(
-      employerPay + SALARY + BONUS - payout,
+      employerPay + SALARY + BONUS - open.claimed - payout - owedThird,
     );
 
     // Only the stream that is still running holds pay at the script.
     expect(await balance(monthly.output.address, unit)).toBe(SALARY - claimable);
-  }, 600_000);
+
+    // --- the operator takes the float back -----------------------------------
+    const left = await poolUtxo();
+    const poolBefore = await balance(poolAt, unit);
+    await send(stream.withdrawParts({ pool, poolUtxo: left }), operator.wallet);
+    expect(await balance(operator.address, unit)).toBe(
+      poolBefore - (await balance(poolAt, unit)),
+    );
+  }, 900_000);
 });

@@ -1,24 +1,28 @@
-//// Pool that funds earned-wage advances. Not implemented: every action is
-//// rejected.
+//// Pool that funds earned-wage advances. Rules are in `kickback/pool`.
 
 use aiken/crypto.{ScriptHash, VerificationKeyHash}
 use cardano/assets.{AssetName, PolicyId}
 use cardano/transaction.{OutputReference, Transaction}
-use kickback/types.{PoolRedeemer}
+use kickback/pool
+use kickback/types.{Lend, PoolRedeemer, Withdraw}
 
 validator advance_pool(
-  _stream_hash: ScriptHash,
-  _operator: VerificationKeyHash,
-  _pay_policy: PolicyId,
-  _pay_name: AssetName,
+  stream_hash: ScriptHash,
+  operator: VerificationKeyHash,
+  pay_policy: PolicyId,
+  pay_name: AssetName,
 ) {
   spend(
     _datum: Option<Data>,
-    _redeemer: PoolRedeemer,
-    _own_ref: OutputReference,
-    _self: Transaction,
+    redeemer: PoolRedeemer,
+    own_ref: OutputReference,
+    self: Transaction,
   ) {
-    False
+    when redeemer is {
+      Lend ->
+        pool.validate_lend(stream_hash, pay_policy, pay_name, own_ref, self)
+      Withdraw -> pool.validate_withdraw(stream_hash, operator, self)
+    }
   }
 
   else(_) {

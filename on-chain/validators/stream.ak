@@ -1,12 +1,12 @@
-//// Salary stream. Open, SetInterval, Claim, TopUp and Cancel are implemented;
-//// every other action is rejected. Rules are in `kickback/stream`.
+//// Salary stream. The yield actions are not implemented and are rejected. Rules
+//// are in `kickback/stream`.
 
 use cardano/assets.{PolicyId}
 use cardano/transaction.{OutputReference, Transaction}
 use kickback/stream as rules
 use kickback/types.{
-  Cancel, Claim, Close, Open, SetInterval, StreamDatum, StreamMint,
-  StreamRedeemer, TopUp,
+  Cancel, Claim, Close, Open, Repay, SetInterval, StreamDatum, StreamMint,
+  StreamRedeemer, TakeAdvance, TopUp,
 }
 
 validator stream {
@@ -30,6 +30,9 @@ validator stream {
       Claim { amount } -> rules.validate_claim(datum, amount, own_ref, self)
       TopUp { amount } -> rules.validate_top_up(datum, amount, own_ref, self)
       Cancel -> rules.validate_cancel(datum, own_ref, self)
+      TakeAdvance { amount, fee } ->
+        rules.validate_take_advance(datum, amount, fee, own_ref, self)
+      Repay -> rules.validate_repay(datum, own_ref, self)
       _ -> False
     }
   }

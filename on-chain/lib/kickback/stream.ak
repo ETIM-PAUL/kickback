@@ -9,7 +9,7 @@ use aiken/primitive/bytearray
 use cardano/address.{Credential, Script, VerificationKey}
 use cardano/assets.{AssetName, Assets, PolicyId}
 use cardano/transaction.{
-  InlineDatum, Input, Output, OutputReference, Transaction,
+  DatumHash, InlineDatum, Input, Output, OutputReference, Transaction,
 }
 use contracts_library/authorization
 use kickback/schedule
@@ -174,6 +174,85 @@ pub fn validate_top_up(
   }
 }
 
+/// `TakeAdvance`: the worker borrows `amount` from the stream's pool against pay
+/// that has accrued but not unlocked. The stream only records the debt; the pool
+/// checks that it lends no more than this.
+pub fn validate_take_advance(
+  datum: StreamDatum,
+  amount: Int,
+  fee: Int,
+  own_ref: OutputReference,
+  tx: Transaction,
+) -> Bool {
+  let (own, script) = own_stream(own_ref, tx)
+  let name = stream_name(own, script)
+  expect Finite(now) = tx.validity_range.lower_bound.bound_type
+  let held = assets.quantity_of(own.value, datum.pay_policy, datum.pay_name)
+  let unlocked = schedule.unlocked(datum, now)
+  // Already paid out: claimed can be ahead of unlocked.
+  let paid = if datum.claimed > unlocked {
+    datum.claimed
+  } else {
+    unlocked
+  }
+  let due_time = schedule.next_unlock(datum, now)
+  let advance = Some(Advance { amount, fee, due_time })
+
+  and {
+    list.has(tx.extra_signatories, datum.worker)?,
+    (datum.advance == None)?,
+    (now < datum.end_time)?,
+    (amount > 0)?,
+    // At least 2%.
+    (fee * 50 >= amount)?,
+    (amount + fee <= schedule.accrued(datum, now) - paid)?,
+    // The stream holds enough to repay at the due time.
+    (held >= schedule.unlocked(datum, due_time) - datum.claimed)?,
+    // The pool is spent here, so a debt is never recorded without a loan.
+    (datum.pool != script)?,
+    (count_inputs(tx.inputs, datum.pool) > 0)?,
+    continues(
+      own,
+      script,
+      name,
+      datum,
+      StreamDatum { ..datum, advance },
+      held,
+      tx,
+    )?,
+  }
+}
+
+/// `Repay`: once the advance is due, anyone may settle it from unlocked pay, so a
+/// worker who stops claiming cannot tie up the pool.
+pub fn validate_repay(
+  datum: StreamDatum,
+  own_ref: OutputReference,
+  tx: Transaction,
+) -> Bool {
+  let (own, script) = own_stream(own_ref, tx)
+  let name = stream_name(own, script)
+  expect Finite(now) = tx.validity_range.lower_bound.bound_type
+  expect Some(Advance { due_time, .. }) = datum.advance
+  let owed = owed(datum)
+  let claimed = datum.claimed + owed
+
+  and {
+    (now >= due_time)?,
+    (claimed <= schedule.unlocked(datum, now))?,
+    repays_pool(datum, tx.outputs)?,
+    continues(
+      own,
+      script,
+      name,
+      datum,
+      StreamDatum { ..datum, claimed, advance: None },
+      assets.quantity_of(own.value, datum.pay_policy, datum.pay_name) - owed,
+      tx,
+    )?,
+  }
+}
+
 /// `Cancel`: the employer closes the stream. The worker receives everything
 /// accrued, less any open advance, which goes to the pool.
 pub fn validate_cancel(
@@ -262,8 +341,20 @@ fn lovelace_paid(outputs: List<Output>, to: Credential) -> Int {
   )
 }
 
+/// A repayment only counts if the pool can spend it again. A datum hash nobody
+/// knows would lock it for good.
 fn repays_pool(datum: StreamDatum, outputs: List<Output>) -> Bool {
-  pay_received(outputs, Script(datum.pool), datum) >= owed(datum)
+  let spendable = list.filter(
+    outputs,
+    fn(output) {
+      output.reference_script == None && when output.datum is {
+        DatumHash(_) -> False
+        _ -> True
+      }
+    },
+  )
+
+  pay_received(spendable, Script(datum.pool), datum) >= owed(datum)
 }
 
 /// The stream token is burned and nothing returns to the script.
