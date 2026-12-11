@@ -556,3 +556,13 @@ test cancel_repays_the_pool_from_accrued_pay() {
 test cancel_rejects_skipping_the_pool() {
   !cancels(with_advance(), cancel_with_advance(1_000_000_000, 0))
 }
+
+// The off-chain builders must derive the same name: see stream.test.ts.
+test token_name_matches_off_chain() {
+  let seed =
+    OutputReference {
+      transaction_id: #"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      output_index: 3,
+    }
+  stream.token_name(seed, 1) == #"cb80bb04b23073d3b41c63714f07bbdb9dfb34e752f56015875a8493ec12ccd0"
+}

@@ -24,3 +24,4 @@ contracts-library (Apache-2.0, pre-release, not audited)
 Other libraries
   aiken-lang/stdlib v4.0.0 (Apache-2.0)  https://github.com/aiken-lang/stdlib
   @meshsdk/core 2.0.1 (Apache-2.0)       https://github.com/MeshJS/mesh
+  @meshsdk/core-cst 2.0.1 (Apache-2.0)   https://github.com/MeshJS/mesh

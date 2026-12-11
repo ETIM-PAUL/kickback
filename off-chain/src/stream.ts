@@ -1,0 +1,364 @@
+// Transaction parts for the stream validator (rules: ../../spec/kickback.md).
+// Each function returns parts for a Mesh TxBuilder:
+//
+//   const built = await builder.build(claimParts({ ... }), { payer: wallet });
+//
+// No Node-only dependencies, so a frontend can import this.
+import {
+  applyCborEncoding,
+  type Data,
+  deserializeDatum,
+  guard,
+  mConStr0,
+  mConStr1,
+  mint,
+  output,
+  type PartEntry,
+  resolveScriptHash,
+  serializeData,
+  serializePlutusScript,
+  spend,
+  type UTxO,
+  validity,
+} from "@meshsdk/core";
+import { blake2b } from "@meshsdk/core-cst";
+
+import { bundledBlueprint } from "./blueprint.generated.js";
+
+/** Ada locked with a stream and returned to the employer when it closes. */
+export const DEFAULT_DEPOSIT = 3_000_000n;
+
+export type Credential = { kind: "key" | "script"; hash: string };
+
+export type Advance = { amount: bigint; fee: bigint; dueTime: number };
+
+export type StreamDatum = {
+  employer: Credential;
+  /** Worker's payment key hash. */
+  worker: string;
+  payPolicy: string;
+  /** Pay token asset name, hex. */
+  payName: string;
+  salary: bigint;
+  topUp: bigint;
+  /** POSIX milliseconds, like every time here. */
+  startTime: number;
+  endTime: number;
+  dayLength: number;
+  intervalDays: number;
+  claimed: bigint;
+  advance: Advance | null;
+  yieldOptIn: boolean;
+  yieldPrincipal: bigint;
+  pool: string;
+  vault: string;
+};
+
+export type NewStream = Pick<
+  StreamDatum,
+  "worker" | "payPolicy" | "payName" | "salary" | "startTime" | "endTime" | "dayLength"
+> & { employer: Credential; pool?: string; vault?: string };
+
+// --- schedule (mirrors on-chain/lib/kickback/schedule.ak) --------------------
+
+export const total = (d: StreamDatum): bigint => d.salary + d.topUp;
+
+export function accrued(d: StreamDatum, now: number): bigint {
+  if (now <= d.startTime) return 0n;
+  if (now >= d.endTime) return total(d);
+  return (total(d) * BigInt(now - d.startTime)) / BigInt(d.endTime - d.startTime);
+}
+
+export function unlocked(d: StreamDatum, now: number): bigint {
+  const step = d.intervalDays * d.dayLength;
+  if (now >= d.endTime) return total(d);
+  if (now < d.startTime + step) return 0n;
+  return accrued(d, d.startTime + Math.floor((now - d.startTime) / step) * step);
+}
+
+const owed = (d: StreamDatum): bigint =>
+  d.advance ? d.advance.amount + d.advance.fee : 0n;
+
+// --- script ------------------------------------------------------------------
+
+export function streamScript() {
+  const validator = bundledBlueprint?.validators.find(
+    (v) => v.title === "stream.stream.spend",
+  );
+  if (!validator) {
+    throw new Error("No stream validator bundled: run `just build` first.");
+  }
+  return { code: applyCborEncoding(validator.compiledCode), version: "V3" as const };
+}
+
+export function streamPolicyId(): string {
+  return resolveScriptHash(streamScript().code, "V3");
+}
+
+/** The stream address, delegating to the employer's stake key when given. */
+export function streamAddress(networkId: number, stakeKeyHash?: string): string {
+  return serializePlutusScript(streamScript(), stakeKeyHash, networkId).address;
+}
+
+const outRefData = (txHash: string, index: number): Data => mConStr0([txHash, index]);
+
+/** Stream token name for the output at `index`, as the validator derives it. */
+export function streamTokenName(
+  seed: { txHash: string; outputIndex: number },
+  index: number,
+): string {
+  const cbor = serializeData(outRefData(seed.txHash, seed.outputIndex));
+  const suffix = index.toString(16).padStart(4, "0");
+  // blake2b-256 of the seed reference as Plutus data, then the output index.
+  return blake2b.hash((cbor + suffix) as Parameters<typeof blake2b.hash>[0], 32);
+}
+
+// --- datum -------------------------------------------------------------------
+
+const credentialData = (c: Credential): Data =>
+  c.kind === "key" ? mConStr0([c.hash]) : mConStr1([c.hash]);
+
+export function datumData(d: StreamDatum): Data {
+  return mConStr0([
+    credentialData(d.employer),
+    d.worker,
+    d.payPolicy,
+    d.payName,
+    d.salary,
+    d.topUp,
+    d.startTime,
+    d.endTime,
+    d.dayLength,
+    d.intervalDays,
+    d.claimed,
+    d.advance
+      ? mConStr0([mConStr0([d.advance.amount, d.advance.fee, d.advance.dueTime])])
+      : mConStr1([]),
+    d.yieldOptIn ? mConStr1([]) : mConStr0([]),
+    d.yieldPrincipal,
+    d.pool,
+    d.vault,
+  ]);
+}
+
+export function parseDatum(utxo: UTxO): StreamDatum {
+  const cbor = utxo.output.plutusData;
+  if (!cbor) throw new Error("The stream UTxO has no inline datum.");
+  const f = deserializeDatum<any>(cbor).fields;
+  const int = (x: any) => BigInt(x.int);
+  const advance = Number(f[11].constructor) === 0 ? f[11].fields[0].fields : null;
+  return {
+    employer: {
+      kind: Number(f[0].constructor) === 0 ? "key" : "script",
+      hash: f[0].fields[0].bytes,
+    },
+    worker: f[1].bytes,
+    payPolicy: f[2].bytes,
+    payName: f[3].bytes,
+    salary: int(f[4]),
+    topUp: int(f[5]),
+    startTime: Number(f[6].int),
+    endTime: Number(f[7].int),
+    dayLength: Number(f[8].int),
+    intervalDays: Number(f[9].int),
+    claimed: int(f[10]),
+    advance: advance
+      ? { amount: int(advance[0]), fee: int(advance[1]), dueTime: Number(advance[2].int) }
+      : null,
+    yieldOptIn: Number(f[12].constructor) === 1,
+    yieldPrincipal: int(f[13]),
+    pool: f[14].bytes,
+    vault: f[15].bytes,
+  };
+}
+
+// --- helpers -----------------------------------------------------------------
+
+const quantity = (utxo: UTxO, unit: string): bigint =>
+  BigInt(utxo.output.amount.find((a) => a.unit === unit)?.quantity ?? 0);
+
+/** The name of the stream token held by a UTxO. */
+export function heldTokenName(utxo: UTxO): string {
+  const policy = streamPolicyId();
+  const asset = utxo.output.amount.find((a) => a.unit.startsWith(policy));
+  if (!asset) throw new Error("This UTxO holds no stream token.");
+  return asset.unit.slice(policy.length);
+}
+
+function spendStream(utxo: UTxO, redeemer: Data): PartEntry {
+  return spend.plutus({ utxo, script: streamScript(), redeemer: { data: redeemer } });
+}
+
+function burn(utxo: UTxO): PartEntry {
+  return mint.plutus({
+    script: streamScript(),
+    redeemer: { data: mConStr1([]) },
+    assets: { [heldTokenName(utxo)]: -1n },
+  });
+}
+
+/** The output that returns to the script, holding `pay` of the pay token. */
+function continuation(utxo: UTxO, next: StreamDatum, pay: bigint): PartEntry {
+  const value: Record<string, bigint> = {
+    lovelace: quantity(utxo, "lovelace"),
+    [streamPolicyId() + heldTokenName(utxo)]: 1n,
+  };
+  if (pay > 0n) value[next.payPolicy + next.payName] = pay;
+  return output({
+    address: utxo.output.address,
+    value,
+    datum: { type: "inline", data: datumData(next) },
+  });
+}
+
+function repayment(d: StreamDatum, poolAddress: string | undefined): PartEntry {
+  if (owed(d) === 0n) return false;
+  if (!poolAddress) throw new Error("An advance is open: pass the pool address.");
+  return output({
+    address: poolAddress,
+    value: { [d.payPolicy + d.payName]: owed(d) },
+  });
+}
+
+// --- transactions ------------------------------------------------------------
+
+/**
+ * Open one stream per entry, in one transaction. `seed` is a payer UTxO, spent
+ * to make the token names unique. The streams must be the first outputs, so
+ * build these parts before adding any other output.
+ */
+export function openParts(p: {
+  seed: UTxO;
+  streams: NewStream[];
+  networkId: number;
+  stakeKeyHash?: string;
+  deposit?: bigint;
+}): PartEntry[] {
+  const policy = streamPolicyId();
+  const names = p.streams.map((_, i) => streamTokenName(p.seed.input, i));
+  const employers = new Set(
+    p.streams.filter((s) => s.employer.kind === "key").map((s) => s.employer.hash),
+  );
+  const outputs = p.streams.map((s, i) =>
+    output({
+      address: streamAddress(p.networkId, p.stakeKeyHash),
+      value: {
+        lovelace: p.deposit ?? DEFAULT_DEPOSIT,
+        [s.payPolicy + s.payName]: s.salary,
+        [policy + names[i]]: 1n,
+      },
+      datum: {
+        type: "inline",
+        data: datumData({
+          ...s,
+          topUp: 0n,
+          intervalDays: 1,
+          claimed: 0n,
+          advance: null,
+          yieldOptIn: false,
+          yieldPrincipal: 0n,
+          pool: s.pool ?? "",
+          vault: s.vault ?? "",
+        }),
+      },
+    }),
+  );
+  return [
+    ...outputs,
+    spend.pubKey({ utxo: p.seed }),
+    mint.plutus({
+      script: streamScript(),
+      redeemer: {
+        data: mConStr0([outRefData(p.seed.input.txHash, p.seed.input.outputIndex)]),
+      },
+      assets: Object.fromEntries(names.map((n) => [n, 1n])),
+    }),
+    [...employers].map((keyHash) => guard.pubKey({ keyHash })),
+  ];
+}
+
+/** The latest time a `SetInterval` transaction may be valid until. */
+export const intervalDeadline = (d: StreamDatum): number =>
+  d.startTime + 3 * d.dayLength - 1000;
+
+export function setIntervalParts(p: {
+  utxo: UTxO;
+  intervalDays: 1 | 3 | 7 | 14;
+  /** POSIX ms, before `intervalDeadline` of the datum. */
+  until: number;
+}): PartEntry[] {
+  const d = parseDatum(p.utxo);
+  const next = {
+    ...d,
+    intervalDays: p.intervalDays,
+    yieldOptIn: d.yieldOptIn && p.intervalDays >= 7,
+  };
+  return [
+    spendStream(p.utxo, mConStr0([p.intervalDays])),
+    continuation(p.utxo, next, quantity(p.utxo, d.payPolicy + d.payName)),
+    guard.pubKey({ keyHash: d.worker }),
+    validity({ until: p.until }),
+  ];
+}
+
+export function claimParts(p: {
+  utxo: UTxO;
+  amount: bigint;
+  /** POSIX ms the transaction is valid from; unlocked pay is read at it. */
+  from: number;
+  /** Where the deposit goes if this claim closes the stream. */
+  employerAddress: string;
+  poolAddress?: string;
+}): PartEntry[] {
+  const d = parseDatum(p.utxo);
+  const claimed = d.claimed + p.amount;
+  const final = claimed === total(d);
+  const held = quantity(p.utxo, d.payPolicy + d.payName);
+  return [
+    spendStream(p.utxo, mConStr1([p.amount])),
+    final
+      ? [
+          burn(p.utxo),
+          output({
+            address: p.employerAddress,
+            value: { lovelace: quantity(p.utxo, "lovelace") },
+          }),
+        ]
+      : continuation(p.utxo, { ...d, claimed, advance: null }, held - p.amount),
+    repayment(d, p.poolAddress),
+    guard.pubKey({ keyHash: d.worker }),
+    validity({ from: p.from }),
+  ];
+}
+
+/** What `cancelParts` must pay the worker if valid until `until`. */
+export function cancelPayout(d: StreamDatum, until: number): bigint {
+  const due = accrued(d, until) - d.claimed - owed(d);
+  return due > 0n ? due : 0n;
+}
+
+export function cancelParts(p: {
+  utxo: UTxO;
+  /** POSIX ms the transaction is valid until; accrued pay is read at it. */
+  until: number;
+  workerAddress: string;
+  poolAddress?: string;
+}): PartEntry[] {
+  const d = parseDatum(p.utxo);
+  if (d.employer.kind !== "key") {
+    throw new Error("Script employers are not supported yet.");
+  }
+  const due = cancelPayout(d, p.until);
+  return [
+    spendStream(p.utxo, { alternative: 3, fields: [] }),
+    burn(p.utxo),
+    due > 0n &&
+      output({
+        address: p.workerAddress,
+        value: { lovelace: 1_500_000n, [d.payPolicy + d.payName]: due },
+      }),
+    repayment(d, p.poolAddress),
+    guard.pubKey({ keyHash: d.employer.hash }),
+    validity({ until: p.until }),
+  ];
+}
