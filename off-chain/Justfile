@@ -56,5 +56,18 @@ create token lovelace: _install
 redeem txhash: _install
     npx tsx src/cli.ts redeem {{txhash}}
 
+# Public network (CARDANO_NETWORK, preprod by default). The wallets are throwaway
+# test wallets kept in the gitignored .env.local; seed phrases are never printed.
+# Make them, then fund the deployer with about 150 test ada from the faucet.
+preprod-wallets: _install
+    npx tsx src/preprod.ts wallets
+
+preprod-status: _install
+    npx tsx src/preprod.ts status
+
+# Mint the mock USDCx, publish the scripts, fund the advance pool. Resumable.
+preprod-deploy: _install
+    npx tsx src/preprod.ts deploy
+
 clean:
     @rm -rf node_modules dist

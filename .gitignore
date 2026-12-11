@@ -34,3 +34,5 @@ on-chain/plutus.json
 devnet/logs/
 devnet/yaci-cli.history
 devnet/.yaci-devnet.log
+# A deployment made by the devnet test; real ones in off-chain/deployments are committed.
+off-chain/deployments/devnet.json
