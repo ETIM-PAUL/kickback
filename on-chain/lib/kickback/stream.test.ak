@@ -875,6 +875,96 @@ test repay_rejects_without_an_advance() fail {
   stream.validate_repay(month(), own_ref(), claim_tx(month(), 0, day))
 }
 
+// --- treasury employer -------------------------------------------------------
+
+const treasury = #"77777777777777777777777777777777777777777777777777777777"
+
+fn shared() -> StreamDatum {
+  StreamDatum { ..month(), employer: Script(treasury) }
+}
+
+/// `tx` approved by the treasury script, signed by two of its members.
+fn approved(tx: Transaction) -> Transaction {
+  Transaction {
+    ..tx,
+    extra_signatories: [employer, worker],
+    withdrawals: [Pair(Script(treasury), 0)],
+  }
+}
+
+/// `tx` signed by members, without running the treasury script.
+fn unapproved(tx: Transaction) -> Transaction {
+  Transaction { ..tx, extra_signatories: [employer, worker], withdrawals: [] }
+}
+
+test treasury_opens_a_stream() {
+  opens(approved(open_tx(shared())))
+}
+
+test treasury_open_rejects_members_without_the_script() {
+  !opens(unapproved(open_tx(shared())))
+}
+
+test treasury_open_rejects_another_scripts_approval() {
+  let tx = open_tx(shared())
+  !opens(Transaction { ..tx, withdrawals: [Pair(Script(pool), 0)] })
+}
+
+fn treasury_top_up() -> Transaction {
+  top_up_tx(
+    shared(),
+    StreamDatum { ..shared(), top_up: bonus },
+    bonus,
+    10 * day,
+  )
+}
+
+test treasury_tops_up() {
+  stream.validate_top_up(
+    shared(),
+    bonus,
+    own_ref(),
+    approved(treasury_top_up()),
+  )
+}
+
+test treasury_top_up_rejects_members_without_the_script() {
+  !stream.validate_top_up(
+    shared(),
+    bonus,
+    own_ref(),
+    unapproved(treasury_top_up()),
+  )
+}
+
+test treasury_cancels() {
+  cancels(shared(), approved(cancel_tx(shared(), 1_000_000_000, 10 * day)))
+}
+
+test treasury_cancel_rejects_members_without_the_script() {
+  !cancels(shared(), unapproved(cancel_tx(shared(), 1_000_000_000, 10 * day)))
+}
+
+test treasury_cancel_still_pays_the_worker() {
+  !cancels(shared(), approved(cancel_tx(shared(), 999_999_999, 10 * day)))
+}
+
+fn shared_final_claim(returned_to: Credential) -> Transaction {
+  Transaction {
+    ..claim_tx(shared(), salary, 31 * day),
+    outputs: [at(returned_to, assets.from_lovelace(deposit))],
+    mint: assets.from_asset(script, name(), -1),
+  }
+}
+
+test treasury_gets_the_deposit_back() {
+  claims(shared(), salary, shared_final_claim(Script(treasury)))
+}
+
+test treasury_deposit_cannot_go_to_a_member() {
+  !claims(shared(), salary, shared_final_claim(VerificationKey(employer)))
+}
+
 // The off-chain builders must derive the same name: see stream.test.ts.
 test token_name_matches_off_chain() {
   let seed = OutputReference {

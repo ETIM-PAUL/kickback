@@ -25,6 +25,13 @@ import {
 import { blake2b } from "@meshsdk/core-cst";
 
 import { bundledBlueprint } from "./blueprint.generated.js";
+import {
+  type Approval,
+  approvalParts,
+  treasuryAddress,
+  treasuryHash,
+  treasurySpendParts,
+} from "./treasury.js";
 
 /** Ada locked with a stream and returned to the employer when it closes. */
 export const DEFAULT_DEPOSIT = 3_000_000n;
@@ -149,9 +156,14 @@ export function poolAddress(p: Pool, networkId: number): string {
   return serializePlutusScript(poolScript(p), undefined, networkId).address;
 }
 
-/** The stream address, delegating to the employer's stake key when given. */
-export function streamAddress(networkId: number, stakeKeyHash?: string): string {
-  return serializePlutusScript(streamScript(), stakeKeyHash, networkId).address;
+/** The stream address, delegating to the employer's stake credential when given. */
+export function streamAddress(
+  networkId: number,
+  stakeHash?: string,
+  stakeIsScript = false,
+): string {
+  return serializePlutusScript(streamScript(), stakeHash, networkId, stakeIsScript)
+    .address;
 }
 
 const outRefData = (txHash: string, index: number): Data => mConStr0([txHash, index]);
@@ -265,6 +277,14 @@ function continuation(utxo: UTxO, next: StreamDatum, pay: bigint): PartEntry {
   });
 }
 
+/** Check that `approval` is the stream's employer, and return it. */
+function treasuryOf<A extends Approval>(d: StreamDatum, approval: A | undefined): A {
+  if (!approval || treasuryHash(approval.treasury) !== d.employer.hash) {
+    throw new Error("This stream's employer is a treasury: pass its approval.");
+  }
+  return approval;
+}
+
 function repayment(d: StreamDatum, poolAddress: string | undefined): PartEntry {
   if (owed(d) === 0n) return false;
   if (!poolAddress) throw new Error("An advance is open: pass the pool address.");
@@ -277,9 +297,10 @@ function repayment(d: StreamDatum, poolAddress: string | undefined): PartEntry {
 // --- transactions ------------------------------------------------------------
 
 /**
- * Open one stream per entry, in one transaction. `seed` is a payer UTxO, spent
- * to make the token names unique. The streams must be the first outputs, so
- * build these parts before adding any other output.
+ * Open one stream per entry, in one transaction. `seed` is a UTxO of the payer,
+ * or one of the treasury's `funds`, spent to make the token names unique. The
+ * streams must be the first outputs, so build these parts before adding any
+ * other output.
  */
 export function openParts(p: {
   seed: UTxO;
@@ -287,17 +308,40 @@ export function openParts(p: {
   networkId: number;
   stakeKeyHash?: string;
   deposit?: bigint;
+  /** For streams a treasury pays: its approval and the UTxOs that fund them. */
+  treasury?: Approval & { funds: UTxO[] };
 }): PartEntry[] {
   const policy = streamPolicyId();
   const names = p.streams.map((_, i) => streamTokenName(p.seed.input, i));
   const employers = new Set(
     p.streams.filter((s) => s.employer.kind === "key").map((s) => s.employer.hash),
   );
+  const deposit = p.deposit ?? DEFAULT_DEPOSIT;
+  const shared = p.treasury && treasuryHash(p.treasury.treasury);
+  if (p.streams.some((s) => s.employer.kind === "script" && s.employer.hash !== shared)) {
+    throw new Error("A treasury stream needs that treasury's approval and funds.");
+  }
+  const address = shared
+    ? streamAddress(p.networkId, shared, true)
+    : streamAddress(p.networkId, p.stakeKeyHash);
+  const seedIsShared = p.treasury?.funds.some(
+    (u) =>
+      u.input.txHash === p.seed.input.txHash &&
+      u.input.outputIndex === p.seed.input.outputIndex,
+  );
+  // What the treasury puts into the streams.
+  const pays: Record<string, bigint> = {};
+  for (const s of p.streams) {
+    if (s.employer.kind !== "script") continue;
+    const unit = s.payPolicy + s.payName;
+    pays[unit] = (pays[unit] ?? 0n) + s.salary;
+    pays.lovelace = (pays.lovelace ?? 0n) + deposit;
+  }
   const outputs = p.streams.map((s, i) =>
     output({
-      address: streamAddress(p.networkId, p.stakeKeyHash),
+      address,
       value: {
-        lovelace: p.deposit ?? DEFAULT_DEPOSIT,
+        lovelace: deposit,
         [s.payPolicy + s.payName]: s.salary,
         [policy + names[i]]: 1n,
       },
@@ -319,7 +363,13 @@ export function openParts(p: {
   );
   return [
     ...outputs,
-    spend.pubKey({ utxo: p.seed }),
+    p.treasury
+      ? [
+          treasurySpendParts({ ...p.treasury, pays, networkId: p.networkId }),
+          approvalParts(p.treasury),
+        ]
+      : false,
+    !seedIsShared && spend.pubKey({ utxo: p.seed }),
     mint.plutus({
       script: streamScript(),
       redeemer: {
@@ -391,16 +441,26 @@ export function topUpParts(p: {
   amount: bigint;
   /** POSIX ms the transaction is valid until, before the stream's end. */
   until: number;
+  /** For a treasury stream: its approval and the UTxOs that fund the top-up. */
+  treasury?: Approval & { funds: UTxO[] };
 }): PartEntry[] {
   const d = parseDatum(p.utxo);
-  if (d.employer.kind !== "key") {
-    throw new Error("Script employers are not supported yet.");
+  const unit = d.payPolicy + d.payName;
+  const held = quantity(p.utxo, unit);
+  let authorize: PartEntry;
+  if (d.employer.kind === "key") {
+    authorize = guard.pubKey({ keyHash: d.employer.hash });
+  } else {
+    const approval = treasuryOf(d, p.treasury);
+    authorize = [
+      treasurySpendParts({ ...approval, pays: { [unit]: p.amount } }),
+      approvalParts(approval),
+    ];
   }
-  const held = quantity(p.utxo, d.payPolicy + d.payName);
   return [
     spendStream(p.utxo, { alternative: 2, fields: [p.amount] }),
     continuation(p.utxo, { ...d, topUp: d.topUp + p.amount }, held + p.amount),
-    guard.pubKey({ keyHash: d.employer.hash }),
+    authorize,
     validity({ until: p.until }),
   ];
 }
@@ -512,12 +572,29 @@ export function cancelParts(p: {
   until: number;
   workerAddress: string;
   poolAddress?: string;
+  /** For a treasury stream. The rest of the stream goes back to the treasury. */
+  treasury?: Approval;
 }): PartEntry[] {
   const d = parseDatum(p.utxo);
-  if (d.employer.kind !== "key") {
-    throw new Error("Script employers are not supported yet.");
-  }
   const due = cancelPayout(d, p.until);
+  const unit = d.payPolicy + d.payName;
+  let authorize: PartEntry;
+  if (d.employer.kind === "key") {
+    // The payer is the employer, so the rest arrives as change.
+    authorize = guard.pubKey({ keyHash: d.employer.hash });
+  } else {
+    const approval = treasuryOf(d, p.treasury);
+    const rest = quantity(p.utxo, unit) - due - owed(d);
+    const value: Record<string, bigint> = { lovelace: quantity(p.utxo, "lovelace") };
+    if (rest > 0n) value[unit] = rest;
+    authorize = [
+      output({
+        address: treasuryAddress(approval.treasury, approval.networkId),
+        value,
+      }),
+      approvalParts(approval),
+    ];
+  }
   return [
     spendStream(p.utxo, { alternative: 3, fields: [] }),
     burn(p.utxo),
@@ -527,7 +604,7 @@ export function cancelParts(p: {
         value: { lovelace: 1_500_000n, [d.payPolicy + d.payName]: due },
       }),
     repayment(d, p.poolAddress),
-    guard.pubKey({ keyHash: d.employer.hash }),
+    authorize,
     validity({ until: p.until }),
   ];
 }

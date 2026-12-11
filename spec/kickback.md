@@ -17,7 +17,15 @@ rejected until it is built.
 
 A script employer is authorized by a zero-ada withdrawal from that script, which
 makes the ledger check its signatures. For a native m-of-n script that is the
-threshold.
+threshold. Its reward account is registered once before first use.
+
+The validator checks that the employer approved, not where the employer's money
+goes, except for the deposit on a final claim. On `Cancel` the members review the
+whole transaction they sign; the off-chain builder returns the remainder to the
+treasury address.
+
+A Plutus script as employer must check the transaction it approves. One that
+accepts any withdrawal lets anyone cancel its streams.
 
 ## Assets
 
@@ -195,5 +203,6 @@ pays no losses; a real vault needs a rule for returning less than principal.
   time, needs extra datum fields.
 - **`Repay`** lets anyone settle an overdue advance, so a worker who stops
   claiming cannot tie up pool funds. The original plan did not have it.
-- **Script withdrawals** for multisig employers need a registered stake
-  credential. To confirm on the devnet before building the DAO flow.
+- **Collecting signatures:** members sign the same built transaction, which stays
+  valid only until the stream it spends changes. The DAO screen has to handle a
+  rebuild.
