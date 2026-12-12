@@ -3,6 +3,7 @@ import { stream, type StreamRecord } from "kickback-off-chain";
 import { useCallback, useEffect, useState } from "react";
 
 import { addressFor, remember } from "./addressBook.js";
+import { Assistant, type Batch } from "./Assistant.js";
 import { indexer, pool, vault } from "./chain.js";
 import { short, units } from "./format.js";
 import { Export } from "./Export.js";
@@ -32,6 +33,7 @@ export function Employer({ connected }: { connected: Connected }) {
   const { records, loadError, load, now } = useStreams(find);
   const { run, busy, banner } = useRun(connected, load);
   const summary = records && summarize(records, now);
+  const [batch, setBatch] = useState<Batch | null>(null);
 
   return (
     <>
@@ -46,7 +48,8 @@ export function Employer({ connected }: { connected: Connected }) {
         </section>
       )}
 
-      <NewStreams connected={connected} run={run} busy={busy} />
+      <Assistant onDraft={setBatch} />
+      <NewStreams connected={connected} run={run} busy={busy} batch={batch} />
 
       <section className="panel">
         <div className="row">
@@ -67,12 +70,21 @@ export function Employer({ connected }: { connected: Connected }) {
   );
 }
 
-function NewStreams({ connected, run, busy }: { connected: Connected; run: Run; busy: boolean }) {
+function NewStreams(p: { connected: Connected; run: Run; busy: boolean; batch: Batch | null }) {
+  const { connected, run, busy, batch } = p;
   const [rows, setRows] = useState<Row[]>([{ address: "", amount: "" }]);
   const [days, setDays] = useState("30");
   const [demo, setDemo] = useState(false);
   const [paste, setPaste] = useState("");
   const [error, setError] = useState<string | null>(null);
+
+  // A draft from the assistant fills the form; nothing is sent until it is signed.
+  useEffect(() => {
+    if (!batch) return;
+    setRows(batch.rows);
+    setDays(String(batch.days));
+    setError(null);
+  }, [batch]);
 
   const edit = (i: number, field: keyof Row, value: string) =>
     setRows(rows.map((r, j) => (j === i ? { ...r, [field]: value } : r)));

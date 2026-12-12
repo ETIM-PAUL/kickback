@@ -27,6 +27,7 @@ worker can see it, and earned pay is available through the month.
 | For | Feature | In the app |
 | --- | --- | --- |
 | Employer | Lock a period's pay for one worker, or up to 20 in one transaction | Yes |
+| Employer | Payroll by text: a sentence becomes a draft batch, which the employer checks and signs (needs a Claude API key) | Yes |
 | Employer | Dashboard, top-up without moving the end date, cancel (worker keeps what they earned) | Yes |
 | Worker | Choose daily, 3, 7 or 14-day unlocks in the first 3 days | Yes |
 | Worker | Live earnings, countdown, claim, history | Yes |
@@ -52,6 +53,10 @@ No key is needed: the app reads the chain through public Koios. To use
 Blockfrost, copy `frontend/.env.example` to `frontend/.env.local` and set
 `BLOCKFROST_API_KEY`. The key stays in the local server and is never sent to the
 browser.
+
+Payroll by text (on the **Payroll** tab) calls Claude. Run `ant auth login`, or
+set `ANTHROPIC_API_KEY` in `frontend/.env.local`, and restart. Everything else
+works without it.
 
 **Trying it**
 
@@ -115,6 +120,9 @@ The full record is
 | Cancel | [`705435fe…`](https://preprod.cardanoscan.io/transaction/705435fef52f26d1dd102b762866d90bc75dd1cc0df1c3de61fbfcb8b63da85b) |
 | Take an advance | [`1fc53007…`](https://preprod.cardanoscan.io/transaction/1fc5300794af7215d7cc22c205334e63886a8989f24f7b864aa8a5a39dafe532) |
 | Claim that repays the advance | [`d1830a6b…`](https://preprod.cardanoscan.io/transaction/d1830a6b4c66e3fc2b7bec6e7167ada829db10ca570ebed3a84fb9f31ec3dfa4) |
+| Put pay in the yield vault (mock) | [`aef444bf…`](https://preprod.cardanoscan.io/transaction/aef444bf86b3fabf37118d4ee97d38ff17160e5dcffd18ae89e3865589e73ba3) |
+| Ask the vault to unstake | [`b45c7a9e…`](https://preprod.cardanoscan.io/transaction/b45c7a9e7c3fedd189fc1580962ed2d3a9e3efccdaab54e4e19ac282c392b507) |
+| Bring parked pay back | [`1a09cc96…`](https://preprod.cardanoscan.io/transaction/1a09cc9654496af708f276af730e31395315862fd524ef2f6988f018bfb0d45f) |
 
 ## How it works
 
@@ -126,14 +134,16 @@ Two validators hold the value, one stream UTxO per worker per period:
   record the debt in the same transaction.
 
 A third, mock **yield vault** (`vault.ak`) stands in for a real yield source.
-The app has no backend of its own: it builds transactions in the browser, the
-wallet signs, and the validators decide. Datums, redeemers and invariants are in
+Transactions are built in the browser, the wallet signs, and the validators
+decide. The only server code is in the local dev server: it passes chain
+requests to Koios or Blockfrost, and sends a payroll request and the team's
+names and roles (no addresses) to Claude. It holds no wallet key. Datums, redeemers and invariants are in
 [spec/kickback.md](spec/kickback.md).
 
 ```
 on-chain/    Aiken validators and tests
 off-chain/   MeshJS transaction builders, indexer, devnet tests, preprod deploy
-frontend/    Vite + React app
+frontend/    Vite + React app; server/ drafts payroll with Claude
 devnet/      Yaci DevKit
 spec/        Protocol specification
 blueprint/   CIP-57 blueprint, written by the on-chain build

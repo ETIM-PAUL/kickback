@@ -1,3 +1,4 @@
+import { assistant } from "./server/assistant.js";
 import { fileURLToPath } from "node:url";
 
 import react from "@vitejs/plugin-react";
@@ -42,7 +43,7 @@ export default defineConfig(({ mode }) => {
   };
 
   return {
-    plugins: [react(), wasm(), nodePolyfills()],
+    plugins: [react(), wasm(), nodePolyfills(), assistant(env.ANTHROPIC_API_KEY?.trim())],
     // The off-chain package is linked in with its own node_modules; one copy of
     // Mesh must reach the page.
     resolve: { alias: shims, dedupe: ["@meshsdk/core", "@meshsdk/core-cst", "react"] },
