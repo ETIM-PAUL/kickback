@@ -207,6 +207,9 @@ function koios(api: Api): Pick<Indexer, "holders" | "txsOf"> {
           _tx_hashes: hashes.slice(i, i + 20),
           _inputs: true,
           _assets: true,
+          // Without both of these Koios leaves inline datums empty.
+          _scripts: true,
+          _bytecode: true,
         });
         for (const t of info) {
           txs.push({

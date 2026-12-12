@@ -302,7 +302,7 @@ function StreamCard(p: { record: StreamRecord; connected: Connected; run: Run; b
         until: Math.min(Date.now() + VALID_FOR, d.endTime - 1000),
       }),
     );
-    if (ok) setOpen(null);
+    if (ok) setOpen((now) => (now === "top-up" ? null : now));
   };
 
   const cancel = async () => {

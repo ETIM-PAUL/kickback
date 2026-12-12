@@ -144,3 +144,21 @@ describe("Koios backend", () => {
     expect(calls[0]).toContain("https://koios.test/api/v1/policy_asset_addresses");
   });
 });
+
+describe("koios history", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("asks for datum bytes, which Koios otherwise leaves empty", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url.includes("tx_info")) {
+        bodies.push(JSON.parse(String(init?.body)));
+        return new Response("[]");
+      }
+      return new Response(JSON.stringify([{ tx_hash: "aa", block_height: 1 }]));
+    });
+    await createIndexer({ kind: "koios", url: "https://koios.test/api/v1" }).txsOf("00".repeat(28));
+
+    expect(bodies[0]).toMatchObject({ _scripts: true, _bytecode: true, _inputs: true });
+  });
+});
