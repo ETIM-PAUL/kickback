@@ -94,3 +94,20 @@ export function advanceQuote(
   if (pooled === 0n) return none("The advance pool is empty.");
   return { cap: most < pooled ? most : pooled };
 }
+
+/** An opt-in transaction is valid this long; the vault counts from its expiry. */
+export const YIELD_WINDOW = 3 * 60_000;
+
+/** The pay that may be parked: what is not due within the vault's cooldown. */
+export function yieldQuote(
+  { datum, held }: StreamRecord,
+  now: number,
+): { max: bigint; why?: string } {
+  const none = (why: string) => ({ max: 0n, why });
+  if (datum.intervalDays < 7) return none("Yield needs unlocks every 7 or 14 days.");
+  if (datum.advance) return none("Repay your advance first.");
+  if (datum.yieldPrincipal > 0n) return none("Pay is already in the vault.");
+  const max = stream.maxYield(datum, held, now + YIELD_WINDOW);
+  if (max === 0n) return none("All the pay left is due within the vault's 7-day cooldown.");
+  return { max };
+}

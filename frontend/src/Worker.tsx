@@ -3,10 +3,11 @@ import { stream, type StreamRecord } from "kickback-off-chain";
 import { useCallback, useState } from "react";
 
 import { Advance } from "./Advance.js";
-import { indexer, pool } from "./chain.js";
+import { indexer, pool, vault } from "./chain.js";
 import { DAY, earnedPercent } from "./payroll.js";
 import { History, money, type Run, Tile, TOKEN, useRun, useStreams } from "./shared.js";
 import type { Connected } from "./useWallet.js";
+import { Parked, YieldOptIn } from "./Yield.js";
 import {
   claimFrom,
   claimNow,
@@ -71,7 +72,7 @@ export function Worker({ connected }: { connected: Connected }) {
           </p>
         )}
         {records?.map((r) => (
-          <PayCard key={r.name} record={r} run={run} busy={busy} now={now} />
+          <PayCard key={r.name} record={r} connected={connected} run={run} busy={busy} now={now} />
         ))}
         {!!records?.length && !connected.balance.get("lovelace") && (
           <p className="error">Claiming needs a little test ada for the fee.</p>
@@ -81,16 +82,19 @@ export function Worker({ connected }: { connected: Connected }) {
   );
 }
 
-function PayCard({ record, run, busy, now }: { record: StreamRecord; run: Run; busy: boolean; now: number }) {
+function PayCard(p: { record: StreamRecord; connected: Connected; run: Run; busy: boolean; now: number }) {
+  const { record, connected, run, busy, now } = p;
   const d = record.datum;
   const [showHistory, setShowHistory] = useState(false);
   const [showAdvance, setShowAdvance] = useState(false);
+  const [showYield, setShowYield] = useState(false);
   const claim = claimNow(record, now);
   const next = nextClaimAt(d, now);
   const choice = intervalWindow(d, now);
   const percent = earnedPercent(record, now);
   const ownPool = d.pool === stream.poolScriptHash(pool);
   const receives = claim.amount - claim.repays;
+  const canEarn = d.intervalDays >= 7 && d.yieldPrincipal === 0n && d.vault === stream.vaultScriptHash(vault);
 
   const send = () =>
     void run("Claiming your pay", async () => {
@@ -164,7 +168,7 @@ function PayCard({ record, run, busy, now }: { record: StreamRecord; run: Run; b
         </p>
       )}
       {d.yieldPrincipal > 0n && (
-        <p className="small-print">{money(d.yieldPrincipal)} is in the yield vault.</p>
+        <Parked record={record} connected={connected} workerAddress={connected.address} run={run} busy={busy} now={now} />
       )}
       {claim.closes && !claim.blocked && (
         <p className="muted small-print">This is the last claim: it closes the stream.</p>
@@ -196,11 +200,17 @@ function PayCard({ record, run, busy, now }: { record: StreamRecord; run: Run; b
             Get an advance
           </button>
         )}
+        {canEarn && (
+          <button className="ghost" aria-expanded={showYield} onClick={() => setShowYield(!showYield)}>
+            Earn yield
+          </button>
+        )}
         <button className="ghost" onClick={() => setShowHistory(!showHistory)}>
           History
         </button>
       </div>
       {showAdvance && !d.advance && <Advance record={record} run={run} busy={busy} now={now} />}
+      {showYield && canEarn && <YieldOptIn record={record} run={run} busy={busy} now={now} />}
       {showHistory && <History key={record.utxo.input.txHash} name={record.name} />}
     </article>
   );

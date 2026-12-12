@@ -3,7 +3,7 @@ import { stream, type StreamRecord } from "kickback-off-chain";
 import { useCallback, useEffect, useState } from "react";
 
 import { addressFor, remember } from "./addressBook.js";
-import { deployment, indexer, pool, vault } from "./chain.js";
+import { indexer, pool, vault } from "./chain.js";
 import { short, units } from "./format.js";
 import { History, money, type Run, Tile, TOKEN, useRun, useStreams } from "./shared.js";
 import {
@@ -19,13 +19,12 @@ import {
 } from "./payroll.js";
 import { reason } from "./tx.js";
 import type { Connected } from "./useWallet.js";
+import { Parked } from "./Yield.js";
 
 /** How long a top-up stays valid. */
 const VALID_FOR = 10 * 60_000;
 /** A cancel pays what is earned at its expiry, so it expires soon after signing. */
 const CANCEL_WINDOW = 3 * 60_000;
-/** Unstake requests are valid from five minutes before their expiry: this starts them a minute ago. */
-const UNSTAKE_WINDOW = 4 * 60_000;
 
 export function Employer({ connected }: { connected: Connected }) {
   const find = useCallback(() => indexer.streams({ employer: connected.keyHash }), [connected.keyHash]);
@@ -276,7 +275,9 @@ function StreamCard(p: { record: StreamRecord; connected: Connected; run: Run; b
           History
         </button>
       </div>
-      {parked && <Parked record={record} connected={connected} run={run} busy={busy} now={now} />}
+      {parked && (
+        <Parked record={record} connected={connected} workerAddress={addressFor(d.worker)} run={run} busy={busy} now={now} />
+      )}
       {open === "top-up" && (
         <div className="row form">
           <input aria-label="Amount to add" placeholder={`Add ${TOKEN.name}`} value={amount} inputMode="decimal" onChange={(e) => setAmount(e.target.value)} />
@@ -304,88 +305,5 @@ function StreamCard(p: { record: StreamRecord; connected: Connected; run: Run; b
       {open === "history" && <History name={record.name} />}
       {error && <p className="error">{error}</p>}
     </article>
-  );
-}
-
-/** The chain's clock trails ours by up to this much. */
-const SETTLE = 60_000;
-
-/** Pay the worker parked in the vault. The stream cannot be cancelled until it is back. */
-function Parked(p: { record: StreamRecord; connected: Connected; run: Run; busy: boolean; now: number }) {
-  const { record, connected, run, busy, now } = p;
-  const d = record.datum;
-  const official = d.vault === stream.vaultScriptHash(vault);
-  const position = async () => {
-    const found = (await indexer.positions(d.vault)).find((x) => x.name === record.name);
-    if (!found) throw new Error("The vault position was not found yet. Try again shortly.");
-    return found;
-  };
-  const [readyAt, setReadyAt] = useState<number | null | undefined>(undefined);
-
-  useEffect(() => {
-    if (official) {
-      position()
-        .then((x) => setReadyAt(x.position.readyAt))
-        .catch(() => setReadyAt(undefined));
-    }
-    // The stream UTxO changes whenever its position does.
-  }, [record.utxo.input.txHash]);
-
-  if (!official) return <p className="error">This stream names a vault this app does not know.</p>;
-  if (readyAt === undefined) return <p className="muted small-print">Reading the vault position…</p>;
-
-  if (readyAt === null) {
-    return (
-      <div className="row">
-        <span className="muted small-print">To cancel, first bring the parked pay back (7-day cooldown).</span>
-        <button
-          className="ghost"
-          disabled={busy}
-          onClick={async () => {
-            const ok = await run("Asking the vault to unstake", async () =>
-              stream.requestUnstakeParts({
-                positionUtxo: (await position()).utxo,
-                vault,
-                signer: connected.keyHash,
-                until: Date.now() + UNSTAKE_WINDOW,
-              }),
-            );
-            if (ok) {
-              // A position not yet visible is read again on the next refresh.
-              setReadyAt(await position().then((x) => x.position.readyAt).catch(() => undefined));
-            }
-          }}
-        >
-          Start the cooldown
-        </button>
-      </div>
-    );
-  }
-  return (
-    <div className="row">
-      <span className="muted small-print">Cooldown ends {new Date(readyAt).toLocaleString()}.</span>
-      <button
-        className="ghost"
-        disabled={busy || now < readyAt + SETTLE}
-        onClick={() =>
-          void run("Bringing parked pay back", async () => {
-            const workerAddress = addressFor(d.worker);
-            if (!workerAddress) throw new Error("This browser does not know the worker's address; the worker can bring the pay back.");
-            return stream.returnYieldParts({
-              utxo: record.utxo,
-              positionUtxo: (await position()).utxo,
-              vault,
-              // A minute back for the chain's clock, but never before the cooldown ends.
-              from: Math.max(Date.now() - 60_000, Math.ceil(readyAt / 1000) * 1000),
-              signer: connected.keyHash,
-              workerAddress,
-              feeAddress: deployment.deployer.address,
-            });
-          })
-        }
-      >
-        Bring it back
-      </button>
-    </div>
   );
 }

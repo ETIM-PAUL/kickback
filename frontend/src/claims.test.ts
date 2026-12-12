@@ -1,7 +1,7 @@
 import { stream, type StreamRecord } from "kickback-off-chain";
 import { describe, expect, it } from "vitest";
 
-import { advanceQuote, claimNow, countdown, intervalWindow, nextClaimAt, SETTLE } from "./claims.js";
+import { advanceQuote, claimNow, countdown, intervalWindow, nextClaimAt, SETTLE, YIELD_WINDOW, yieldQuote } from "./claims.js";
 
 // A 31-"day" period of 100 units a day, on 3-day unlocks.
 const day = 1_000_000;
@@ -88,5 +88,20 @@ describe("advances", () => {
     expect(advanceQuote(record(), at(31), 1_000n).why).toContain("over");
     expect(advanceQuote(record({ yieldPrincipal: 3_000n }, 100n), at(2), 1_000n).why).toContain("vault");
     expect(advanceQuote(record(), at(0), 1_000n).why).toContain("Nothing has been earned");
+  });
+});
+
+describe("yield", () => {
+  // At day 2 a 7-day cooldown ends about day 9, when 900 will be earned.
+  it("offers only what is not due within the cooldown", () => {
+    expect(yieldQuote(record({ intervalDays: 7 }), 2 * day - YIELD_WINDOW)).toEqual({ max: 2_200n });
+  });
+
+  it("needs a long interval, no advance, nothing parked and time left", () => {
+    expect(yieldQuote(record(), day).why).toContain("7 or 14");
+    const advance = { amount: 1n, fee: 1n, dueTime: 0 };
+    expect(yieldQuote(record({ intervalDays: 7, advance }), day).why).toContain("advance");
+    expect(yieldQuote(record({ intervalDays: 7, yieldPrincipal: 5n }), day).why).toContain("already");
+    expect(yieldQuote(record({ intervalDays: 14 }), 25 * day)).toMatchObject({ max: 0n });
   });
 });

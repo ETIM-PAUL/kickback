@@ -321,3 +321,12 @@ button.choice.on:disabled {
 .repayment {
   color: var(--amber);
 }
+
+.risk .tick {
+  display: flex;
+  margin: 6px 0;
+}
+
+.parked {
+  margin: 8px 0;
+}
