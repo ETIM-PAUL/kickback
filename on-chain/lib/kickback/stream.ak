@@ -3,17 +3,18 @@
 use aiken/cbor
 use aiken/collection/dict
 use aiken/collection/list
+use aiken/collection/pairs
 use aiken/crypto.{ScriptHash, blake2b_256}
 use aiken/interval.{Finite}
 use aiken/primitive/bytearray
 use cardano/address.{Credential, Script, VerificationKey}
 use cardano/assets.{AssetName, Assets, PolicyId}
 use cardano/transaction.{
-  DatumHash, InlineDatum, Input, Output, OutputReference, Transaction,
+  DatumHash, InlineDatum, Input, Output, OutputReference, Spend, Transaction,
 }
 use contracts_library/authorization
 use kickback/schedule
-use kickback/types.{Advance, StreamDatum, VaultDatum}
+use kickback/types.{Advance, Release, StreamDatum, VaultDatum, VaultRedeemer}
 
 /// Name of the stream token for the output at `index` of the opening
 /// transaction. Unique because `seed` can only be spent once.
@@ -357,7 +358,7 @@ pub fn validate_return_yield(
     }?,
     (datum.yield_principal > 0)?,
     // The real position, the one holding this stream's position token.
-    spends_position(datum, name, tx.inputs)?,
+    spends_position(datum, name, tx)?,
     continues(
       own,
       script,
@@ -367,6 +368,16 @@ pub fn validate_return_yield(
       held + datum.yield_principal,
       tx,
     )?,
+  }
+}
+
+fn released(input: Input, tx: Transaction) -> Bool {
+  when pairs.get_first(tx.redeemers, Spend(input.output_reference)) is {
+    Some(data) -> {
+      expect redeemer: VaultRedeemer = data
+      redeemer == Release
+    }
+    None -> False
   }
 }
 
@@ -405,20 +416,18 @@ fn one_position(
 }
 
 /// The only vault input, holding this stream's position token, with the
-/// principal the stream recorded.
-fn spends_position(
-  datum: StreamDatum,
-  name: AssetName,
-  inputs: List<Input>,
-) -> Bool {
+/// principal the stream recorded, spent by `Release`. Any other redeemer would
+/// take the principal from the stream's books and leave the position behind.
+fn spends_position(datum: StreamDatum, name: AssetName, tx: Transaction) -> Bool {
   expect [input] = list.filter(
-    inputs,
+    tx.inputs,
     fn(input) { input.output.address.payment_credential == Script(datum.vault) },
   )
   expect InlineDatum(data) = input.output.datum
   expect found: VaultDatum = data
 
   and {
+    released(input, tx)?,
     (assets.quantity_of(input.output.value, datum.vault, name) == 1)?,
     (found.stream_name == name)?,
     (found.principal == datum.yield_principal)?,

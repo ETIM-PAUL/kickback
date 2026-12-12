@@ -74,6 +74,7 @@ their own favour:
 | SetInterval | upper | Proves the window is still open. |
 | TopUp | upper | Proves the stream has not ended. |
 | OptInYield | upper | A late bound keeps more money in the stream. |
+| RequestUnstake (vault) | upper, within an hour of the lower | The cooldown counts from it; the window stops it being pushed far out. |
 
 The bound a rule reads must be finite.
 
@@ -95,6 +96,9 @@ payroll). For each stream token minted:
   token and ada, with no reference script.
 
 Mint redeemer `Close` only burns, and requires a stream input being spent.
+
+One `Open` transaction holds at most about 28 streams before it exceeds the
+memory budget (cost grows with the square of the batch); the builder stops at 20.
 
 ## Spending a stream
 
@@ -119,7 +123,7 @@ advance, or 0.
 | `TakeAdvance { amount, fee }` | worker | See below. Value unchanged. | `advance` set |
 | `Repay` | anyone | lower >= `advance.due_time`, `owed <= unlocked(lower) - claimed`. The pool receives `owed`. | `claimed += owed`, advance cleared |
 | `OptInYield { amount }` | worker | See below. | `yield_opt_in`, `yield_principal` |
-| `ReturnYield` | worker or employer | Exactly one vault input, holding this stream's position token, with principal = `yield_principal`. Pay token grows by exactly that principal. | `yield_principal = 0` |
+| `ReturnYield` | worker or employer | Exactly one vault input, holding this stream's position token, with principal = `yield_principal`, spent by `Release`. Pay token grows by exactly that principal. | `yield_principal = 0` |
 
 **Final claim.** If `claimed + amount = total`, the stream token is burned, there
 is no continuing output, and the employer receives at least the input's ada.
@@ -197,7 +201,7 @@ a stream input spent with `OptInYield`, naming that stream's token).
 | --- | --- |
 | `Enter` (mint) | One position token named after the stream token, and a stream input spent with `OptInYield`. |
 | `Exit` (mint) | Burns only. |
-| `RequestUnstake` | Worker, or employer (key or script). `ready_at` unset. Sets `ready_at = upper + cooldown`. One output back at the same address, same datum otherwise, holding at least everything the input held and nothing new except more of what it held. Extra pay added here is the mock's yield. |
+| `RequestUnstake` | Worker, or employer (key or script). `ready_at` unset. Both bounds finite and at most one hour apart (the signer picks the upper bound, so without this either side could push the release decades away). Sets `ready_at = upper + cooldown`. One output back at the same address, same datum otherwise, holding at least everything the input held and nothing new except more of what it held. Extra pay added here is the mock's yield. |
 | `Release` | Lower bound >= `ready_at`. Exactly one stream input, with that stream's token and spent with `ReturnYield`. The position token is burned. With `earned` = pay held - principal and `fee = earned / 10` (rounded down): the worker receives at least `earned - fee` of the pay token and at least the position's ada, and the fee key receives at least `fee`. The principal goes to the stream, which its own `ReturnYield` rule enforces. |
 
 Yield is split 90% worker, 10% Kickback. The mock vault pays no losses; a real

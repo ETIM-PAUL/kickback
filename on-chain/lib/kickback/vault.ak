@@ -45,6 +45,13 @@ pub fn validate_exit(policy: PolicyId, tx: Transaction) -> Bool {
   )
 }
 
+/// How far apart the bounds of a request may be. The cooldown counts from the
+/// upper bound, which the signer picks, so without a limit either side could
+/// request with an upper bound decades away and lock the position that long.
+/// A lower bound cannot lie in the future, so the upper bound is at most this
+/// far past the real time.
+pub const max_request_window = 3_600_000
+
 /// `RequestUnstake`: the worker or the employer starts the cooldown. Anyone may
 /// add funds to the position here, which is how the mock pays yield.
 pub fn validate_request_unstake(
@@ -55,6 +62,7 @@ pub fn validate_request_unstake(
   expect Some(input) = transaction.find_input(tx.inputs, own_ref)
   expect Script(script) = input.output.address.payment_credential
   expect Finite(latest) = tx.validity_range.upper_bound.bound_type
+  expect Finite(earliest) = tx.validity_range.lower_bound.bound_type
   expect [output] = list.filter(
     tx.outputs,
     fn(output) { output.address.payment_credential == Script(script) },
@@ -64,6 +72,7 @@ pub fn validate_request_unstake(
 
   and {
     (datum.ready_at == None)?,
+    (latest - earliest <= max_request_window)?,
     or {
       list.has(tx.extra_signatories, datum.worker),
       authorization.is_authorized(

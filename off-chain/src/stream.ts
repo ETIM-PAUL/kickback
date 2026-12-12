@@ -36,6 +36,14 @@ import {
 /** Ada locked with a stream and returned to the employer when it closes. */
 export const DEFAULT_DEPOSIT = 3_000_000n;
 
+/**
+ * Streams per `openParts` transaction. The minting rule checks each stream
+ * against the others, so its cost grows with the square of the batch: 25
+ * streams use 83% of a transaction's memory budget and 50 exceed it. Split
+ * larger payrolls.
+ */
+export const MAX_BATCH = 20;
+
 export type Credential = { kind: "key" | "script"; hash: string };
 
 export type Advance = { amount: bigint; fee: bigint; dueTime: number };
@@ -311,6 +319,9 @@ export function openParts(p: {
   /** For streams a treasury pays: its approval and the UTxOs that fund them. */
   treasury?: Approval & { funds: UTxO[] };
 }): PartEntry[] {
+  if (p.streams.length > MAX_BATCH) {
+    throw new Error(`Open at most ${MAX_BATCH} streams per transaction.`);
+  }
   const policy = streamPolicyId();
   const names = p.streams.map((_, i) => streamTokenName(p.seed.input, i));
   const employers = new Set(
@@ -776,7 +787,9 @@ export function requestUnstakeParts(p: {
       },
     }),
     guard.pubKey({ keyHash: p.signer }),
-    validity({ until }),
+    // The cooldown counts from the upper bound, so the vault caps how far it may
+    // lie from the lower one (one hour). Start five minutes back.
+    validity({ from: until - 300_000, until }),
   ];
 }
 

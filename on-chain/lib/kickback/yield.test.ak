@@ -13,8 +13,8 @@ use cardano/transaction.{
 use kickback/schedule
 use kickback/stream
 use kickback/types.{
-  Advance, Claim, OptInYield, ReturnYield, StreamDatum, StreamRedeemer,
-  VaultDatum,
+  Advance, Claim, OptInYield, Release, RequestUnstake, ReturnYield, StreamDatum,
+  StreamRedeemer, VaultDatum, VaultRedeemer,
 }
 use kickback/vault
 
@@ -122,6 +122,11 @@ fn position_output(datum: VaultDatum, held: Int) -> Output {
 }
 
 fn data(redeemer: StreamRedeemer) -> Data {
+  expect Some(as_data) = cbor.deserialise(cbor.serialise(redeemer))
+  as_data
+}
+
+fn vault_data(redeemer: VaultRedeemer) -> Data {
   expect Some(as_data) = cbor.deserialise(cbor.serialise(redeemer))
   as_data
 }
@@ -353,7 +358,7 @@ fn unstake_tx(
       },
     ],
     outputs: [output],
-    validity_range: interval.before(latest),
+    validity_range: interval.between(latest - 60_000, latest),
     extra_signatories: [signer],
   }
 }
@@ -469,7 +474,10 @@ fn release_tx(earned: Int, to_worker: Int, to_fee: Int, now: Int) -> Transaction
       at(VerificationKey(fee_key), tokens(to_fee)),
     ],
     mint: assets.from_asset(vault_hash, name(), -1),
-    redeemers: [Pair(Spend(own_ref()), data(ReturnYield))],
+    redeemers: [
+      Pair(Spend(own_ref()), data(ReturnYield)),
+      Pair(Spend(position_ref()), vault_data(Release)),
+    ],
     validity_range: interval.after(now),
     extra_signatories: [worker],
   }
@@ -786,4 +794,65 @@ test return_rejects_nothing_parked_even_with_a_matching_position() {
       outputs: [stream_output(datum, kept)],
     },
   )
+}
+
+// --- found in review ---------------------------------------------------------
+
+test unstake_rejects_a_request_pushed_far_into_the_future() {
+  // An upper bound a day away would lock the position for a day more.
+  let tx = unstake_tx(position(free, None), requested(free), worker, 10 * day)
+  and {
+    unstakes(tx),
+    !unstakes(
+      Transaction {
+        ..tx,
+        validity_range: interval.between(10 * day - 60_000, 11 * day),
+      },
+    ),
+    unstakes(
+      Transaction {
+        ..tx,
+        validity_range: interval.between(
+          10 * day - vault.max_request_window,
+          10 * day,
+        ),
+      },
+    ),
+    !unstakes(
+      Transaction {
+        ..tx,
+        validity_range: interval.between(
+          10 * day - vault.max_request_window - 1,
+          10 * day,
+        ),
+      },
+    ),
+  }
+}
+
+test unstake_rejects_a_range_without_a_start() fail {
+  let tx = unstake_tx(position(free, None), requested(free), worker, 10 * day)
+  unstakes(Transaction { ..tx, validity_range: interval.before(10 * day) })
+}
+
+test return_rejects_a_position_not_spent_by_release() {
+  let tx = release_tx(0, 0, 0, 17 * day)
+  and {
+    returns(tx),
+    !returns(
+      Transaction {
+        ..tx,
+        redeemers: [
+          Pair(Spend(own_ref()), data(ReturnYield)),
+          Pair(Spend(position_ref()), vault_data(RequestUnstake)),
+        ],
+      },
+    ),
+    !returns(
+      Transaction {
+        ..tx,
+        redeemers: [Pair(Spend(own_ref()), data(ReturnYield))],
+      },
+    ),
+  }
 }
