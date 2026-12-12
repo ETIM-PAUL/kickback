@@ -4,14 +4,16 @@
 import { existsSync } from "node:fs";
 
 import { config as loadDotenv } from "dotenv";
-import type { Api } from "./indexer.js";
 import {
-  BlockfrostProvider,
-  KoiosProvider,
+  type BlockfrostProvider,
+  type KoiosProvider,
   MeshWallet,
   type NetworkInput,
   type YaciProvider,
 } from "@meshsdk/core";
+
+import type { Api } from "./indexer.js";
+import { createProvider } from "./provider.js";
 
 export type PublicNetwork = "preview" | "preprod" | "mainnet";
 
@@ -52,16 +54,6 @@ export function createChain(): Chain {
     throw new Error("CARDANO_NETWORK must be preview, preprod or mainnet.");
   }
   const key = (process.env.BLOCKFROST_API_KEY ?? "").trim();
-  const provider = key
-    ? new BlockfrostProvider(key)
-    : new KoiosProvider((process.env.KOIOS_URL ?? "").trim() || KOIOS[network]);
-  if (!key) {
-    // Mesh sends "Authorization: Bearer undefined" when Koios is given a URL
-    // and no token; Koios answers 403, and Mesh turns that into "no UTxOs".
-    const headers = (provider as unknown as { _axiosInstance: { defaults: { headers: Record<string, unknown> } } })
-      ._axiosInstance.defaults.headers;
-    delete headers.Authorization;
-  }
   const blockfrostUrl =
     (process.env.BLOCKFROST_URL ?? "").trim() ||
     `https://cardano-${network}.blockfrost.io/api/v0`;
@@ -71,7 +63,7 @@ export function createChain(): Chain {
   return {
     network,
     networkId: network === "mainnet" ? 1 : 0,
-    provider,
+    provider: createProvider(api),
     via: key ? "Blockfrost" : "Koios",
     api,
   };
