@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { contracts, deployment, indexer, network, via } from "./chain.js";
+import { Employer } from "./Employer.js";
 import { short, units } from "./format.js";
 import { type Connected, useWallet } from "./useWallet.js";
 
@@ -57,7 +58,11 @@ export function App() {
               Payroll
             </button>
           </nav>
-          <Streams keyHash={connected.keyHash} view={view} />
+          {view === "employer" ? (
+            <Employer connected={connected} />
+          ) : (
+            <Incoming keyHash={connected.keyHash} />
+          )}
         </>
       )}
 
@@ -94,21 +99,21 @@ function Account({ connected }: { connected: Connected }) {
   );
 }
 
-/** A first read of the chain. The full screens come with the employer and worker apps. */
-function Streams({ keyHash, view }: { keyHash: string; view: "worker" | "employer" }) {
+/** A first read of the chain. The full screen comes with the worker app. */
+function Incoming({ keyHash }: { keyHash: string }) {
   const [state, setState] = useState<{ count?: number; error?: string }>({});
 
   useEffect(() => {
     let live = true;
     setState({});
     indexer
-      .streams(view === "worker" ? { worker: keyHash } : { employer: keyHash })
+      .streams({ worker: keyHash })
       .then((found) => live && setState({ count: found.length }))
       .catch((e: Error) => live && setState({ error: e.message }));
     return () => {
       live = false;
     };
-  }, [keyHash, view]);
+  }, [keyHash]);
 
   return (
     <section className="panel">
@@ -120,8 +125,7 @@ function Streams({ keyHash, view }: { keyHash: string; view: "worker" | "employe
         <p className="muted">Reading streams…</p>
       ) : (
         <p>
-          <strong>{state.count}</strong> {state.count === 1 ? "stream" : "streams"}{" "}
-          {view === "worker" ? "paying you" : "you pay"}.
+          <strong>{state.count}</strong> {state.count === 1 ? "stream" : "streams"} paying you.
         </p>
       )}
     </section>
