@@ -218,6 +218,11 @@ export function datumData(d: StreamDatum): Data {
 export function parseDatum(utxo: UTxO): StreamDatum {
   const cbor = utxo.output.plutusData;
   if (!cbor) throw new Error("The stream UTxO has no inline datum.");
+  return parseDatumCbor(cbor);
+}
+
+/** A stream datum from its CBOR, hex. */
+export function parseDatumCbor(cbor: string): StreamDatum {
   const f = deserializeDatum<any>(cbor).fields;
   const int = (x: any) => BigInt(x.int);
   const advance = Number(f[11].constructor) === 0 ? f[11].fields[0].fields : null;

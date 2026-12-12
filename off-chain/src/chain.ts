@@ -4,6 +4,7 @@
 import { existsSync } from "node:fs";
 
 import { config as loadDotenv } from "dotenv";
+import type { Api } from "./indexer.js";
 import {
   BlockfrostProvider,
   KoiosProvider,
@@ -21,6 +22,8 @@ export type Chain = {
   provider: BlockfrostProvider | KoiosProvider | YaciProvider;
   /** Which service answers, for messages. */
   via: string;
+  /** How to reach the same service for `createIndexer`. */
+  api?: Api;
   /** What to build for when the network is not a public one. */
   builderNetwork?: NetworkInput;
 };
@@ -59,11 +62,18 @@ export function createChain(): Chain {
       ._axiosInstance.defaults.headers;
     delete headers.Authorization;
   }
+  const blockfrostUrl =
+    (process.env.BLOCKFROST_URL ?? "").trim() ||
+    `https://cardano-${network}.blockfrost.io/api/v0`;
+  const api: Api = key
+    ? { kind: "blockfrost", url: blockfrostUrl, headers: { project_id: key } }
+    : { kind: "koios", url: (process.env.KOIOS_URL ?? "").trim() || KOIOS[network] };
   return {
     network,
     networkId: network === "mainnet" ? 1 : 0,
     provider,
     via: key ? "Blockfrost" : "Koios",
+    api,
   };
 }
 

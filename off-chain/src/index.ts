@@ -10,3 +10,8 @@
 export * from "./contract.js";
 export * from "./settings.js";
 export * from "./vesting.js";
+export * from "./indexer.js";
+// Kickback streams: `stream.openParts`, `stream.claimParts`, ... The names
+// overlap the scaffold gift card's, so they sit in a namespace.
+export * as stream from "./stream.js";
+export * as treasury from "./treasury.js";
