@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { short, units } from "./format.js";
+import { reason, short, units } from "./format.js";
 
 describe("format", () => {
   it("shows six-decimal amounts without rounding", () => {
@@ -14,5 +14,18 @@ describe("format", () => {
   it("shortens long identifiers", () => {
     expect(short("abc")).toBe("abc");
     expect(short("a".repeat(20) + "b".repeat(20))).toBe(`${"a".repeat(12)}…${"b".repeat(6)}`);
+  });
+});
+
+describe("reason", () => {
+  it("says the chain service was unreachable instead of dumping the response", () => {
+    const dump = 'fetching the protocol parameters failed: {"data":"","headers":{},"status":502}';
+    expect(reason(new Error(dump))).toContain("Could not reach the chain service");
+    expect(reason(new Error(dump.replace("502", "429")))).toContain("try again");
+  });
+
+  it("passes other failures through", () => {
+    expect(reason({ info: "User declined" })).toBe("User declined");
+    expect(reason(new Error('{"status":400,"message":"bad"}'))).toContain("400");
   });
 });

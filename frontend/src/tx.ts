@@ -4,6 +4,8 @@ import type { NetworkInput } from "@meshsdk/core";
 
 import { network, provider } from "./chain.js";
 
+import { reason } from "./format.js";
+
 export type Progress = { step: "building" | "signing" | "waiting"; txHash?: string };
 
 export async function send(
@@ -22,13 +24,7 @@ export async function send(
   return built.txHash;
 }
 
-/** Wallets and nodes report failures as strings, objects or errors. */
-export function reason(e: unknown): string {
-  if (typeof e === "string") return e;
-  const x = e as { message?: string; info?: string };
-  const text = x?.info ?? x?.message ?? JSON.stringify(e);
-  return text.length > 300 ? `${text.slice(0, 300)}…` : text;
-}
+export { reason };
 
 export const explorer = (txHash: string): string =>
   `https://${network === "mainnet" ? "" : `${network}.`}cardanoscan.io/transaction/${txHash}`;

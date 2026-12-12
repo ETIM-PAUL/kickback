@@ -14,13 +14,15 @@ export function Assistant({ onDraft }: { onDraft: (batch: Batch) => void }) {
   const [person, setPerson] = useState({ name: "", role: "", address: "" });
   const [text, setText] = useState("");
   const [configured, setConfigured] = useState<boolean | null>(null);
+  // A hosted copy has no server of its own, so there is nothing to switch on.
+  const [hosted, setHosted] = useState(false);
   const [state, setState] = useState<{ busy?: boolean; error?: string; notes?: string }>({});
 
   useEffect(() => {
     fetch("/api/assistant")
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("no server"))))
       .then((r: { configured: boolean }) => setConfigured(r.configured))
-      .catch(() => setConfigured(false));
+      .catch(() => setHosted(true));
   }, []);
 
   const update = (next: Person[]) => {
@@ -81,6 +83,9 @@ export function Assistant({ onDraft }: { onDraft: (batch: Batch) => void }) {
           {state.busy ? "Drafting…" : "Draft the batch"}
         </button>
       </div>
+      {hosted && (
+        <p className="muted small-print">Payroll by text works when you run the app yourself.</p>
+      )}
       {configured === false && (
         <p className="muted small-print">
           To switch the assistant on, run <code>ant auth login</code>, or set <code>ANTHROPIC_API_KEY</code> in{" "}

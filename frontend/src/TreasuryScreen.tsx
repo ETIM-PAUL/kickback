@@ -245,6 +245,11 @@ function Pending(p: {
       </dd>
     </>
   );
+  // What leaves a side is negative when it gains instead: say so, without the signs.
+  const flow = (out: string, back: string, a: { lovelace: bigint; token: bigint }) =>
+    a.token <= 0n && a.lovelace <= 0n && (a.token < 0n || a.lovelace < 0n)
+      ? line(back, { token: -a.token, lovelace: -a.lovelace })
+      : line(out, a);
 
   return (
     <section className={`panel status proposal ${state.error ? "bad" : ""}`}>
@@ -269,8 +274,8 @@ function Pending(p: {
       ) : (
         <>
           <dl className="quote">
-            {line("Leaves the treasury", seen.fromTreasury)}
-            {line("Leaves your wallet", seen.fromYou)}
+            {flow("Leaves the treasury", "Comes back to the treasury", seen.fromTreasury)}
+            {flow("Leaves your wallet", "Arrives in your wallet", seen.fromYou)}
             {seen.pays.map((o, i) => (
               <span className="pays" key={i}>
                 {line(o.isStream ? "Into a grant stream" : `To ${short(o.to, 14, 6)}`, o)}

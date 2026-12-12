@@ -123,6 +123,24 @@ The full record is
 | Put pay in the yield vault (mock) | [`aef444bf…`](https://preprod.cardanoscan.io/transaction/aef444bf86b3fabf37118d4ee97d38ff17160e5dcffd18ae89e3865589e73ba3) |
 | Ask the vault to unstake | [`b45c7a9e…`](https://preprod.cardanoscan.io/transaction/b45c7a9e7c3fedd189fc1580962ed2d3a9e3efccdaab54e4e19ac282c392b507) |
 | Bring parked pay back | [`1a09cc96…`](https://preprod.cardanoscan.io/transaction/1a09cc9654496af708f276af730e31395315862fd524ef2f6988f018bfb0d45f) |
+| Pay two workers in one transaction | [`c3cde818…`](https://preprod.cardanoscan.io/transaction/c3cde8181446d33403c1fe2c1c732b7dd07253bcef57a98d2bbec6f136eabb67) |
+| DAO: register a 2-of-3 treasury | [`5179a9b3…`](https://preprod.cardanoscan.io/transaction/5179a9b3e8091d730e1209799fc2b22c672ef9085bec3e84610cc9b53a55a275) |
+| DAO: start a grant (two signatures) | [`eecf1b91…`](https://preprod.cardanoscan.io/transaction/eecf1b913073c87525dfda6df392219e60aea221bb4c995a2395a9796d39f8b5) |
+| DAO: top up the grant | [`6235cac2…`](https://preprod.cardanoscan.io/transaction/6235cac2266db95e4853981e291b745d6ca7f8c54c18e026df942f2d835b65a8) |
+| DAO: stop the grant | [`356ce61a…`](https://preprod.cardanoscan.io/transaction/356ce61a57336f3b6c403c052da218d79e102c0749e3d8bdd27f91023667fcd1) |
+
+**Hosting it**
+
+The build is a static site. `frontend/public/vercel.json` sends chain requests to
+public preprod Koios, so no server or key is needed:
+
+```bash
+just frontend                      # once, to build what the app needs; stop it with Ctrl+C
+cd frontend && npm run build
+vercel deploy dist --prod          # after `vercel login`
+```
+
+A hosted copy has no payroll by text, which needs the local server and a key.
 
 ## How it works
 
@@ -166,6 +184,7 @@ builders, indexer, app and their tests are this project's own work.
 - A stream stores the worker's key hash, not their address. The app remembers
   addresses in the employer's browser; on another device, paste it again to
   cancel.
+- A treasury's unused funds stay in it: the app has no withdrawal screen yet.
 - The app is served by a local development server, which also relays chain
   requests.
 
