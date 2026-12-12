@@ -330,3 +330,11 @@ button.choice.on:disabled {
 .parked {
   margin: 8px 0;
 }
+
+.proposal {
+  display: block;
+}
+
+.quote .pays {
+  display: contents;
+}

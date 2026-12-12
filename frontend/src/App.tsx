@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { contracts, deployment, indexer, network, via } from "./chain.js";
 import { Employer } from "./Employer.js";
+import { TreasuryScreen } from "./TreasuryScreen.js";
 import { Worker } from "./Worker.js";
 import { short, units } from "./format.js";
 import { type Connected, useWallet } from "./useWallet.js";
@@ -10,7 +11,7 @@ const FAUCET = "https://docs.cardano.org/cardano-testnets/tools/faucet";
 
 export function App() {
   const { installed, connected, error, busy, connect, disconnect } = useWallet();
-  const [view, setView] = useState<"worker" | "employer">("worker");
+  const [view, setView] = useState<"worker" | "employer" | "treasury">("worker");
 
   return (
     <main>
@@ -58,8 +59,13 @@ export function App() {
             <button className={view === "employer" ? "tab on" : "tab"} onClick={() => setView("employer")}>
               Payroll
             </button>
+            <button className={view === "treasury" ? "tab on" : "tab"} onClick={() => setView("treasury")}>
+              DAO / grants
+            </button>
           </nav>
-          {view === "employer" ? (
+          {view === "treasury" ? (
+            <TreasuryScreen connected={connected} />
+          ) : view === "employer" ? (
             <Employer connected={connected} />
           ) : (
             <Worker connected={connected} />
