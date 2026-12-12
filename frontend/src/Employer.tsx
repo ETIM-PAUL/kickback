@@ -1,10 +1,11 @@
 import { deserializeAddress } from "@meshsdk/core";
-import { type StreamEvent, stream, type StreamRecord } from "kickback-off-chain";
+import { stream, type StreamRecord } from "kickback-off-chain";
 import { useCallback, useEffect, useState } from "react";
 
 import { addressFor, remember } from "./addressBook.js";
 import { deployment, indexer, pool, vault } from "./chain.js";
 import { short, units } from "./format.js";
+import { History, money, type Run, Tile, TOKEN, useRun, useStreams } from "./shared.js";
 import {
   checkRows,
   DAY,
@@ -16,11 +17,9 @@ import {
   summarize,
   workerKeyHash,
 } from "./payroll.js";
-import { explorer, type Progress, reason, send } from "./tx.js";
+import { reason } from "./tx.js";
 import type { Connected } from "./useWallet.js";
 
-const TOKEN = deployment.token;
-const money = (amount: bigint) => units(amount, TOKEN.decimals);
 /** How long a top-up stays valid. */
 const VALID_FOR = 10 * 60_000;
 /** A cancel pays what is earned at its expiry, so it expires soon after signing. */
@@ -28,54 +27,15 @@ const CANCEL_WINDOW = 3 * 60_000;
 /** Unstake requests are valid from five minutes before their expiry: this starts them a minute ago. */
 const UNSTAKE_WINDOW = 4 * 60_000;
 
-type Run = (label: string, parts: () => Promise<Parameters<typeof send>[1]>) => Promise<boolean>;
-
 export function Employer({ connected }: { connected: Connected }) {
-  const [records, setRecords] = useState<StreamRecord[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [status, setStatus] = useState<{ label: string; progress?: Progress; error?: string; done?: string } | null>(null);
-  const [now, setNow] = useState(Date.now());
-  const busy = !!status && !status.error && !status.done;
-
-  const load = useCallback(async () => {
-    try {
-      setRecords(await indexer.streams({ employer: connected.keyHash }));
-      setLoadError(null);
-    } catch (e) {
-      setLoadError(reason(e));
-    }
-  }, [connected.keyHash]);
-
-  useEffect(() => {
-    void load();
-    const clock = setInterval(() => setNow(Date.now()), 1000);
-    const poll = setInterval(() => void load(), 30_000);
-    return () => {
-      clearInterval(clock);
-      clearInterval(poll);
-    };
-  }, [load]);
-
-  const run: Run = async (label, parts) => {
-    setStatus({ label });
-    try {
-      const txHash = await send(connected.wallet, await parts(), (progress) =>
-        setStatus({ label, progress }),
-      );
-      setStatus({ label, done: txHash });
-      await load();
-      return true;
-    } catch (e) {
-      setStatus({ label, error: reason(e) });
-      return false;
-    }
-  };
-
+  const find = useCallback(() => indexer.streams({ employer: connected.keyHash }), [connected.keyHash]);
+  const { records, loadError, load, now } = useStreams(find);
+  const { run, busy, banner } = useRun(connected, load);
   const summary = records && summarize(records, now);
 
   return (
     <>
-      {status && <Status status={status} />}
+      {banner}
       {summary && (
         <section className="panel tiles">
           <Tile name="Streams" value={String(summary.streams)} />
@@ -103,37 +63,6 @@ export function Employer({ connected }: { connected: Connected }) {
         ))}
       </section>
     </>
-  );
-}
-
-const Tile = ({ name, value }: { name: string; value: string }) => (
-  <div>
-    <label>{name}</label>
-    <strong>{value}</strong>
-  </div>
-);
-
-function Status({ status }: { status: { label: string; progress?: Progress; error?: string; done?: string } }) {
-  const hash = status.done ?? status.progress?.txHash;
-  const what = status.error
-    ? status.error
-    : status.done
-      ? "Confirmed."
-      : status.progress?.step === "signing"
-        ? "Sign in your wallet…"
-        : status.progress?.step === "waiting"
-          ? "Sent. Waiting for a block…"
-          : "Building the transaction…";
-  return (
-    <section className={`panel status ${status.error ? "bad" : status.done ? "good" : ""}`} role="status">
-      <strong>{status.label}</strong>
-      <span>{what}</span>
-      {hash && (
-        <a href={explorer(hash)} target="_blank" rel="noreferrer">
-          {short(hash, 8, 6)}
-        </a>
-      )}
-    </section>
   );
 }
 
@@ -270,7 +199,6 @@ function StreamCard(p: { record: StreamRecord; connected: Connected; run: Run; b
   const [open, setOpen] = useState<"top-up" | "cancel" | "history" | null>(null);
   const [amount, setAmount] = useState("");
   const [worker, setWorker] = useState(addressFor(d.worker) ?? "");
-  const [events, setEvents] = useState<StreamEvent[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const ended = now >= d.endTime;
@@ -278,17 +206,9 @@ function StreamCard(p: { record: StreamRecord; connected: Connected; run: Run; b
   const percent = earnedPercent(record, now);
   const ownPool = d.pool === stream.poolScriptHash(pool);
 
-  const show = async (panel: "top-up" | "cancel" | "history") => {
+  const show = (panel: "top-up" | "cancel" | "history") => {
     setError(null);
     setOpen(open === panel ? null : panel);
-    if (panel === "history" && open !== "history") {
-      setEvents(null);
-      try {
-        setEvents(await indexer.history(record.name));
-      } catch (e) {
-        setError(reason(e));
-      }
-    }
   };
 
   const topUp = async () => {
@@ -346,13 +266,13 @@ function StreamCard(p: { record: StreamRecord; connected: Connected; run: Run; b
         <span>ends {new Date(d.endTime).toLocaleString()}</span>
       </div>
       <div className="row">
-        <button className="ghost" disabled={busy || ended} onClick={() => void show("top-up")}>
+        <button className="ghost" disabled={busy || ended} onClick={() => show("top-up")}>
           Top up
         </button>
-        <button className="ghost" disabled={busy || parked || (!!d.advance && !ownPool)} onClick={() => void show("cancel")}>
+        <button className="ghost" disabled={busy || parked || (!!d.advance && !ownPool)} onClick={() => show("cancel")}>
           Cancel stream
         </button>
-        <button className="ghost" onClick={() => void show("history")}>
+        <button className="ghost" onClick={() => show("history")}>
           History
         </button>
       </div>
@@ -381,21 +301,7 @@ function StreamCard(p: { record: StreamRecord; connected: Connected; run: Run; b
           </div>
         </div>
       )}
-      {open === "history" && (
-        <ul className="history">
-          {events === null && !error && <li className="muted">Reading history…</li>}
-          {events?.map((e) => (
-            <li key={e.txHash}>
-              <span>{e.kind}</span>
-              <span>{e.amount !== undefined && money(e.amount)}</span>
-              <span className="muted">{new Date(e.time).toLocaleString()}</span>
-              <a href={explorer(e.txHash)} target="_blank" rel="noreferrer">
-                {short(e.txHash, 8, 4)}
-              </a>
-            </li>
-          ))}
-        </ul>
-      )}
+      {open === "history" && <History name={record.name} />}
       {error && <p className="error">{error}</p>}
     </article>
   );

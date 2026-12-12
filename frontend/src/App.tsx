@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { contracts, deployment, indexer, network, via } from "./chain.js";
 import { Employer } from "./Employer.js";
+import { Worker } from "./Worker.js";
 import { short, units } from "./format.js";
 import { type Connected, useWallet } from "./useWallet.js";
 
@@ -61,7 +62,7 @@ export function App() {
           {view === "employer" ? (
             <Employer connected={connected} />
           ) : (
-            <Incoming keyHash={connected.keyHash} />
+            <Worker connected={connected} />
           )}
         </>
       )}
@@ -94,39 +95,6 @@ function Account({ connected }: { connected: Connected }) {
         <a href={FAUCET} target="_blank" rel="noreferrer">
           Get test ada
         </a>
-      )}
-    </section>
-  );
-}
-
-/** A first read of the chain. The full screen comes with the worker app. */
-function Incoming({ keyHash }: { keyHash: string }) {
-  const [state, setState] = useState<{ count?: number; error?: string }>({});
-
-  useEffect(() => {
-    let live = true;
-    setState({});
-    indexer
-      .streams({ worker: keyHash })
-      .then((found) => live && setState({ count: found.length }))
-      .catch((e: Error) => live && setState({ error: e.message }));
-    return () => {
-      live = false;
-    };
-  }, [keyHash]);
-
-  return (
-    <section className="panel">
-      {state.error ? (
-        <p className="error">
-          Could not read the chain through {via}: {state.error}
-        </p>
-      ) : state.count === undefined ? (
-        <p className="muted">Reading streams…</p>
-      ) : (
-        <p>
-          <strong>{state.count}</strong> {state.count === 1 ? "stream" : "streams"} paying you.
-        </p>
       )}
     </section>
   );

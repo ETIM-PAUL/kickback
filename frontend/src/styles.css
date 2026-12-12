@@ -282,3 +282,24 @@ button:disabled {
   padding: 4px 0;
   font-size: 14px;
 }
+
+.ticker strong {
+  font-size: 34px;
+  color: var(--green);
+  font-variant-numeric: tabular-nums;
+}
+
+.claim {
+  margin: 12px 0;
+}
+
+button.choice {
+  padding: 6px 12px;
+}
+
+button.choice.on,
+button.choice.on:disabled {
+  border-color: var(--green);
+  color: var(--green);
+  opacity: 1;
+}

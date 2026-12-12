@@ -1,0 +1,71 @@
+import { stream, type StreamRecord } from "kickback-off-chain";
+import { describe, expect, it } from "vitest";
+
+import { claimNow, countdown, intervalWindow, nextClaimAt, SETTLE } from "./claims.js";
+
+// A 31-"day" period of 100 units a day, on 3-day unlocks.
+const day = 1_000_000;
+const datum = {
+  salary: 3_100n,
+  topUp: 0n,
+  startTime: 0,
+  endTime: 31 * day,
+  dayLength: day,
+  intervalDays: 3,
+  claimed: 0n,
+  advance: null,
+  yieldPrincipal: 0n,
+} as stream.StreamDatum;
+const record = (change: Partial<stream.StreamDatum> = {}, held = 3_100n) =>
+  ({ datum: { ...datum, ...change }, held }) as StreamRecord;
+/** The moment at which a claim's validity range starts at day `n`. */
+const at = (n: number) => n * day + SETTLE;
+
+describe("claiming", () => {
+  it("offers what unlocked at the last boundary", () => {
+    expect(claimNow(record(), at(2))).toMatchObject({ amount: 0n, blocked: "nothing" });
+    expect(claimNow(record(), at(7))).toEqual({ amount: 600n, repays: 0n, closes: false });
+    expect(claimNow(record({ claimed: 600n }, 2_500n), at(7)).blocked).toBe("nothing");
+  });
+
+  it("closes the stream on the last claim", () => {
+    expect(claimNow(record({ claimed: 3_000n }, 100n), at(31))).toMatchObject({
+      amount: 100n,
+      closes: true,
+    });
+  });
+
+  it("repays an advance, and waits until the unlock covers it", () => {
+    const advance = { amount: 500n, fee: 10n, dueTime: 0 };
+    expect(claimNow(record({ advance }), at(3))).toMatchObject({ blocked: "advance" });
+    expect(claimNow(record({ advance }), at(6))).toEqual({
+      amount: 600n,
+      repays: 510n,
+      closes: false,
+    });
+  });
+
+  it("offers no more than the stream holds while pay is in the vault", () => {
+    expect(claimNow(record({ yieldPrincipal: 2_900n }, 200n), at(7)).amount).toBe(200n);
+  });
+});
+
+describe("unlocks and intervals", () => {
+  it("counts down to the next boundary, then stops", () => {
+    expect(nextClaimAt(datum, at(4))).toBe(at(6));
+    expect(nextClaimAt(datum, at(30))).toBe(at(31));
+    expect(nextClaimAt(datum, at(31))).toBeNull();
+  });
+
+  it("lets the interval be chosen only in the first 3 days, without an advance", () => {
+    expect(intervalWindow(datum, day).open).toBe(true);
+    expect(intervalWindow(datum, 3 * day).open).toBe(false);
+    expect(intervalWindow({ ...datum, advance: { amount: 1n, fee: 0n, dueTime: 0 } }, day).open).toBe(false);
+  });
+
+  it("prints a countdown", () => {
+    expect(countdown(125_000)).toBe("2m 05s");
+    expect(countdown(3 * 3_600_000 + 720_000)).toBe("3h 12m");
+    expect(countdown(28 * 3_600_000)).toBe("1d 4h");
+  });
+});
