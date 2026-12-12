@@ -1,7 +1,7 @@
 import { stream, type StreamRecord } from "kickback-off-chain";
 import { describe, expect, it } from "vitest";
 
-import { claimNow, countdown, intervalWindow, nextClaimAt, SETTLE } from "./claims.js";
+import { advanceQuote, claimNow, countdown, intervalWindow, nextClaimAt, SETTLE } from "./claims.js";
 
 // A 31-"day" period of 100 units a day, on 3-day unlocks.
 const day = 1_000_000;
@@ -67,5 +67,26 @@ describe("unlocks and intervals", () => {
     expect(countdown(125_000)).toBe("2m 05s");
     expect(countdown(3 * 3_600_000 + 720_000)).toBe("3h 12m");
     expect(countdown(28 * 3_600_000)).toBe("1d 4h");
+  });
+});
+
+describe("advances", () => {
+  // Day 2 of 3: 200 earned and still locked, so 196 plus a fee of 4 fits.
+  it("lends up to what has been earned, less the fee", () => {
+    expect(advanceQuote(record(), at(2), 1_000n)).toEqual({ cap: 196n });
+    expect(stream.advanceFee(196n)).toBe(4n);
+  });
+
+  it("is limited by what the pool holds", () => {
+    expect(advanceQuote(record(), at(2), 50n)).toEqual({ cap: 50n });
+    expect(advanceQuote(record(), at(2), 0n)).toMatchObject({ cap: 0n, why: "The advance pool is empty." });
+  });
+
+  it("is refused while one is open, after the period, or with too much in the vault", () => {
+    const advance = { amount: 1n, fee: 1n, dueTime: 0 };
+    expect(advanceQuote(record({ advance }), at(2), 1_000n).why).toContain("already open");
+    expect(advanceQuote(record(), at(31), 1_000n).why).toContain("over");
+    expect(advanceQuote(record({ yieldPrincipal: 3_000n }, 100n), at(2), 1_000n).why).toContain("vault");
+    expect(advanceQuote(record(), at(0), 1_000n).why).toContain("Nothing has been earned");
   });
 });

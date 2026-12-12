@@ -2,7 +2,8 @@ import { deserializeAddress, pubKeyAddress, scriptAddress, serializeAddressObj }
 import { stream, type StreamRecord } from "kickback-off-chain";
 import { useCallback, useState } from "react";
 
-import { indexer, pool, vault } from "./chain.js";
+import { Advance } from "./Advance.js";
+import { indexer, pool } from "./chain.js";
 import { DAY, earnedPercent } from "./payroll.js";
 import { History, money, type Run, Tile, TOKEN, useRun, useStreams } from "./shared.js";
 import type { Connected } from "./useWallet.js";
@@ -83,6 +84,7 @@ export function Worker({ connected }: { connected: Connected }) {
 function PayCard({ record, run, busy, now }: { record: StreamRecord; run: Run; busy: boolean; now: number }) {
   const d = record.datum;
   const [showHistory, setShowHistory] = useState(false);
+  const [showAdvance, setShowAdvance] = useState(false);
   const claim = claimNow(record, now);
   const next = nextClaimAt(d, now);
   const choice = intervalWindow(d, now);
@@ -132,7 +134,11 @@ function PayCard({ record, run, busy, now }: { record: StreamRecord; run: Run; b
 
       <div className="row claim">
         <button className="primary" disabled={busy || !!claim.blocked || (claim.repays > 0n && !ownPool)} onClick={send}>
-          {claim.blocked ? "Nothing to claim yet" : `Claim ${money(receives)} ${TOKEN.name}`}
+          {claim.blocked
+            ? "Nothing to claim yet"
+            : receives === 0n
+              ? "Repay the advance"
+              : `Claim ${money(receives)} ${TOKEN.name}`}
         </button>
         <span>
           {next === null
@@ -146,8 +152,15 @@ function PayCard({ record, run, busy, now }: { record: StreamRecord; run: Run; b
         <p className="muted small-print">The next unlocked amount repays your advance first.</p>
       )}
       {d.advance && (
-        <p className="small-print">
-          Your next claim repays {money(d.advance.amount)} advance + {money(d.advance.fee)} fee.
+        <p className="small-print repayment">
+          {claim.blocked ? "Your next claim" : "This claim"} repays {money(d.advance.amount)} advance +{" "}
+          {money(d.advance.fee)} fee
+          {!claim.blocked && (
+            <>
+              : {money(claim.amount)} unlocked − {money(claim.repays)} = <strong>{money(receives)} to you</strong>
+            </>
+          )}
+          .
         </p>
       )}
       {d.yieldPrincipal > 0n && (
@@ -177,9 +190,17 @@ function PayCard({ record, run, busy, now }: { record: StreamRecord; run: Run; b
         </span>
       </div>
 
-      <button className="ghost" onClick={() => setShowHistory(!showHistory)}>
-        History
-      </button>
+      <div className="row">
+        {!d.advance && ownPool && (
+          <button className="ghost" aria-expanded={showAdvance} onClick={() => setShowAdvance(!showAdvance)}>
+            Get an advance
+          </button>
+        )}
+        <button className="ghost" onClick={() => setShowHistory(!showHistory)}>
+          History
+        </button>
+      </div>
+      {showAdvance && !d.advance && <Advance record={record} run={run} busy={busy} now={now} />}
       {showHistory && <History key={record.utxo.input.txHash} name={record.name} />}
     </article>
   );

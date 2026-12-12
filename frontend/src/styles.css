@@ -303,3 +303,21 @@ button.choice.on:disabled {
   color: var(--green);
   opacity: 1;
 }
+
+.quote {
+  display: grid;
+  grid-template-columns: max-content max-content;
+  gap: 4px 24px;
+  margin: 12px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.quote dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 600;
+}
+
+.repayment {
+  color: var(--amber);
+}

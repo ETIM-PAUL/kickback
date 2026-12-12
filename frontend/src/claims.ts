@@ -67,3 +67,30 @@ export function countdown(ms: number): string {
   if (h) return `${h}h ${m}m`;
   return `${m}m ${String(s % 60).padStart(2, "0")}s`;
 }
+
+export type AdvanceQuote = {
+  /** The most that can be borrowed now. */
+  cap: bigint;
+  /** Why nothing can be borrowed, when `cap` is zero. */
+  why?: string;
+};
+
+/** `pooled` is the largest amount one pool UTxO can lend. */
+export function advanceQuote(
+  { datum, held }: StreamRecord,
+  now: number,
+  pooled: bigint,
+): AdvanceQuote {
+  const at = claimFrom(now);
+  const none = (why: string) => ({ cap: 0n, why });
+  if (datum.advance) return none("An advance is already open.");
+  if (at >= datum.endTime) return none("The period is over.");
+  // The stream must hold enough to repay when the advance falls due.
+  if (held < stream.unlocked(datum, stream.nextUnlock(datum, at)) - datum.claimed) {
+    return none("Too much of this pay is in the yield vault.");
+  }
+  const most = stream.maxAdvance(datum, at);
+  if (most === 0n) return none("Nothing has been earned since the last unlock yet.");
+  if (pooled === 0n) return none("The advance pool is empty.");
+  return { cap: most < pooled ? most : pooled };
+}
