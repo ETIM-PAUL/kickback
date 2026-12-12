@@ -52,6 +52,13 @@ export function createChain(): Chain {
   const provider = key
     ? new BlockfrostProvider(key)
     : new KoiosProvider((process.env.KOIOS_URL ?? "").trim() || KOIOS[network]);
+  if (!key) {
+    // Mesh sends "Authorization: Bearer undefined" when Koios is given a URL
+    // and no token; Koios answers 403, and Mesh turns that into "no UTxOs".
+    const headers = (provider as unknown as { _axiosInstance: { defaults: { headers: Record<string, unknown> } } })
+      ._axiosInstance.defaults.headers;
+    delete headers.Authorization;
+  }
   return {
     network,
     networkId: network === "mainnet" ? 1 : 0,
