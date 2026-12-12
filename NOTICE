@@ -14,6 +14,7 @@ contracts-library (Apache-2.0, pre-release, not audited)
              - contracts_library/vesting/linear: vested_quantity,
                bundle_well_formed, validate_cancel
              - contracts_library/vesting/types: VestedAsset, VestingDatum
+             - contracts_library/authorization: is_authorized (stream and vault)
              - contracts_library/settings (used by the gift-card example)
   Off-chain: @contracts-library/meshjs 0.2.0
              - lockParts, claimParts, cancelParts, vestedQuantity,
@@ -25,3 +26,12 @@ Other libraries
   aiken-lang/stdlib v4.0.0 (Apache-2.0)  https://github.com/aiken-lang/stdlib
   @meshsdk/core 2.0.1 (Apache-2.0)       https://github.com/MeshJS/mesh
   @meshsdk/core-cst 2.0.1 (Apache-2.0)   https://github.com/MeshJS/mesh
+  dotenv 16 (BSD-2-Clause)               https://github.com/motdotla/dotenv
+  react, react-dom 19 (MIT)              https://github.com/facebook/react
+  vite 8, @vitejs/plugin-react (MIT)     https://github.com/vitejs/vite
+  vite-plugin-node-polyfills (MIT)       https://github.com/davidmyersdev/vite-plugin-node-polyfills
+  vite-plugin-wasm (MIT)                 https://github.com/Menci/vite-plugin-wasm
+  typescript 5 (Apache-2.0), tsx (MIT), vitest (MIT), for building and testing
+
+Services and tools: Koios or Blockfrost (chain data), Aiken (compiler),
+Yaci DevKit (local devnet), just (task runner).

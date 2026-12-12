@@ -4,8 +4,7 @@ Salary streams on Cardano. An employer locks a month of pay, it unlocks in steps
 the worker chooses, and the worker withdraws what has unlocked.
 
 Types: [`on-chain/lib/kickback/types.ak`](../on-chain/lib/kickback/types.ak).
-Everything except the yield actions and the vault is implemented. The rest is
-rejected until it is built.
+All of it is implemented. The yield vault is a mock for preprod.
 
 ## Actors
 
