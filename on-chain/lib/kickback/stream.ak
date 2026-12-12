@@ -203,6 +203,8 @@ pub fn validate_take_advance(
   and {
     list.has(tx.extra_signatories, datum.worker)?,
     (datum.advance == None)?,
+    // Implied by the cap below (nothing is left to borrow once the period has
+    // ended), kept so the rule reads on its own.
     (now < datum.end_time)?,
     (amount > 0)?,
     // At least 2%.
@@ -316,6 +318,8 @@ pub fn validate_opt_in_yield(
     (datum.advance == None)?,
     (amount > 0)?,
     (held - amount >= schedule.accrued(datum, latest + cooldown) - datum.claimed)?,
+    // Also implied: a vault at the stream's own script would make the one output
+    // here both a stream and a position, which cannot decode as both.
     (datum.vault != script)?,
     (dict.to_pairs(assets.tokens(tx.mint, datum.vault)) == [Pair(name, 1)])?,
     one_position(datum, name, position, amount, tx.outputs)?,

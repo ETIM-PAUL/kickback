@@ -133,7 +133,10 @@ fn data(redeemer: StreamRedeemer) -> Data {
 const free = 1_900_000_000
 
 fn opt_in_tx(amount: Int, vault_pay: Int) -> Transaction {
-  let datum = weekly()
+  opt_in_tx_for(weekly(), amount, vault_pay)
+}
+
+fn opt_in_tx_for(datum: StreamDatum, amount: Int, vault_pay: Int) -> Transaction {
   let next = StreamDatum {
     ..datum,
     yield_opt_in: True,
@@ -185,23 +188,23 @@ test opt_in_rejects_pay_needed_for_the_next_week() {
 
 test opt_in_rejects_a_daily_interval() {
   let datum = StreamDatum { ..weekly(), interval_days: 1 }
-  !opts_in(datum, free, opt_in_tx(free, free))
+  !opts_in(datum, free, opt_in_tx_for(datum, free, free))
 }
 
 test opt_in_rejects_a_three_day_interval() {
   let datum = StreamDatum { ..weekly(), interval_days: 3 }
-  !opts_in(datum, free, opt_in_tx(free, free))
+  !opts_in(datum, free, opt_in_tx_for(datum, free, free))
 }
 
 test opt_in_rejects_a_second_position() {
   let datum = StreamDatum { ..weekly(), yield_principal: 1 }
-  !opts_in(datum, free, opt_in_tx(free, free))
+  !opts_in(datum, free, opt_in_tx_for(datum, free, free))
 }
 
 test opt_in_rejects_an_open_advance() {
   let advance = Some(Advance { amount: 1, fee: 1, due_time: 7 * day })
   let datum = StreamDatum { ..weekly(), advance }
-  !opts_in(datum, free, opt_in_tx(free, free))
+  !opts_in(datum, free, opt_in_tx_for(datum, free, free))
 }
 
 test opt_in_rejects_zero() {
@@ -697,4 +700,90 @@ test final_claim_waits_for_the_position() {
       tx,
     ),
   }
+}
+
+// --- each rule on its own ----------------------------------------------------
+
+fn second_position() -> Input {
+  Input {
+    output_reference: OutputReference { transaction_id: #"dd", output_index: 0 },
+    output: position_output(position(free, None), free),
+  }
+}
+
+test unstake_rejects_two_positions_in_one_transaction() {
+  let tx = unstake_tx(position(free, None), requested(free), worker, 10 * day)
+  !unstakes(
+    Transaction { ..tx, inputs: list.concat(tx.inputs, [second_position()]) },
+  )
+}
+
+test unstake_rejects_moving_the_position() {
+  let moved = Output {
+    ..requested(free),
+    address: Address {
+      payment_credential: Script(vault_hash),
+      stake_credential: Some(address.Inline(VerificationKey(worker))),
+    },
+  }
+  !unstakes(unstake_tx(position(free, None), moved, worker, 10 * day))
+}
+
+test unstake_rejects_a_reference_script() {
+  let output = requested(free)
+  let scripted = Output { ..output, reference_script: Some(#"aa") }
+  !unstakes(unstake_tx(position(free, None), scripted, worker, 10 * day))
+}
+
+test release_rejects_two_positions() {
+  let tx = release_tx(0, 0, 0, 17 * day)
+  !releases(
+    Transaction { ..tx, inputs: list.concat(tx.inputs, [second_position()]) },
+  )
+}
+
+test release_rejects_a_position_for_another_stream() {
+  // The position and the burn both name "other", the stream holds `name()`.
+  let other = VaultDatum {
+    ..position(free, Some(17 * day)),
+    stream_name: "other",
+  }
+  let tx = release_tx(0, 0, 0, 17 * day)
+  !vault.validate_release(
+    script,
+    fee_key,
+    other,
+    position_ref(),
+    Transaction { ..tx, mint: assets.from_asset(vault_hash, "other", -1) },
+  )
+}
+
+test release_rejects_a_position_short_of_its_principal() {
+  let short = release_tx(0, 0, 0, 17 * day)
+  let input = Input {
+    output_reference: position_ref(),
+    output: position_output(position(free, Some(17 * day)), free - 1),
+  }
+  !releases(
+    Transaction { ..short, inputs: [stream_input(parked(), kept), input] },
+  )
+}
+
+test return_rejects_nothing_parked_even_with_a_matching_position() {
+  // A zero position and a stream that records zero: everything agrees, so only
+  // the rule that something must be parked says no.
+  let datum = StreamDatum { ..parked(), yield_principal: 0 }
+  let empty = Input {
+    output_reference: position_ref(),
+    output: position_output(position(0, Some(17 * day)), 0),
+  }
+  !stream.validate_return_yield(
+    datum,
+    own_ref(),
+    Transaction {
+      ..release_tx(0, 0, 0, 17 * day),
+      inputs: [stream_input(datum, kept), empty],
+      outputs: [stream_output(datum, kept)],
+    },
+  )
 }

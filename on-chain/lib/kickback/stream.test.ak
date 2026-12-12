@@ -773,11 +773,13 @@ test advance_rejects_a_late_due_time() {
 }
 
 test advance_rejects_a_second_one() {
+  // Due at day 5, where interval 1 puts the next unlock: only the open advance
+  // is wrong.
   !borrows(
     with_advance(),
     100,
     2,
-    advance_tx(with_advance(), 100, 2, noon, 4 * day),
+    advance_tx(with_advance(), 100, 2, noon, 5 * day),
   )
 }
 
@@ -972,4 +974,120 @@ test token_name_matches_off_chain() {
     output_index: 3,
   }
   stream.token_name(seed, 1) == #"cb80bb04b23073d3b41c63714f07bbdb9dfb34e752f56015875a8493ec12ccd0"
+}
+
+// --- each rule on its own ------------------------------------------------------
+
+test open_rejects_spending_an_existing_stream() {
+  let tx = open_tx(month())
+  let existing = Input {
+    output_reference: own_ref(),
+    output: stream_output(month(), salary, "existing"),
+  }
+  !opens(Transaction { ..tx, inputs: list.concat(tx.inputs, [existing]) })
+}
+
+test open_rejects_opening_nothing() {
+  !opens(Transaction { ..open_tx(month()), outputs: [], mint: assets.zero })
+}
+
+test claim_rejects_claiming_nothing() {
+  !claims(month(), 0, claim_tx(month(), 0, 3 * day))
+}
+
+test interval_rejects_shortening_with_pay_in_the_vault() {
+  let parked = StreamDatum { ..month(), interval_days: 7, yield_principal: 1 }
+  and {
+    !picks(parked, 3, day),
+    picks(parked, 14, day),
+  }
+}
+
+/// A stream whose stored pay is `held`, borrowing against it.
+fn advance_holding(datum: StreamDatum, held: Int) -> Transaction {
+  let tx = advance_tx(datum, 100, 2, noon, 6 * day)
+  Transaction {
+    ..tx,
+    inputs: [
+      Input {
+        output_reference: own_ref(),
+        output: stream_output(datum, held, name()),
+      },
+      pool_input(Script(pool)),
+    ],
+    outputs: [
+      stream_output(
+        StreamDatum {
+          ..datum,
+          advance: Some(Advance { amount: 100, fee: 2, due_time: 6 * day }),
+        },
+        held,
+        name(),
+      ),
+    ],
+  }
+}
+
+test advance_needs_the_stream_to_hold_what_falls_due() {
+  // Interval 3 puts the next unlock at day 6, where 600m has unlocked.
+  and {
+    borrows(borrower(), 100, 2, advance_holding(borrower(), 600_000_000)),
+    !borrows(borrower(), 100, 2, advance_holding(borrower(), 599_999_999)),
+  }
+}
+
+test advance_rejects_a_pool_that_is_the_stream_itself() {
+  let datum = StreamDatum { ..borrower(), pool: script }
+  !borrows(datum, 100, 2, advance_tx(datum, 100, 2, noon, 6 * day))
+}
+
+/// Repaying `with_advance` after `claimed` has already been paid out.
+fn repay_after(claimed: Int, now: Int, next_claimed: Int) -> Bool {
+  let datum = StreamDatum { ..with_advance(), claimed }
+  let next = StreamDatum { ..datum, claimed: next_claimed, advance: None }
+  let tx = Transaction {
+    ..placeholder,
+    inputs: [
+      Input {
+        output_reference: own_ref(),
+        output: stream_output(datum, salary - claimed, name()),
+      },
+    ],
+    outputs: [stream_output(next, salary - claimed - 102, name()), to_pool(102)],
+    validity_range: interval.after(now),
+  }
+  stream.validate_repay(datum, own_ref(), tx)
+}
+
+test repay_only_from_unlocked_pay() {
+  and {
+    repay_after(100_000_000, 2 * day, 100_000_102),
+    !repay_after(100_000_000, day, 100_000_102),
+  }
+}
+
+test repay_rejects_a_datum_that_forgets_the_debt() {
+  and {
+    repay_after(0, day, 102),
+    !repay_after(0, day, 101),
+  }
+}
+
+test repay_waits_for_the_due_time_even_when_pay_has_unlocked() {
+  // Due at day 5; at day 2, 200m has unlocked, so only the due time says no.
+  let late = Advance { amount: 100, fee: 2, due_time: 5 * day }
+  let datum = StreamDatum { ..month(), advance: Some(late) }
+  let next = StreamDatum { ..datum, claimed: 102, advance: None }
+  let tx = fn(now: Int) -> Transaction {
+    Transaction {
+      ..placeholder,
+      inputs: [stream_input(datum)],
+      outputs: [stream_output(next, salary - 102, name()), to_pool(102)],
+      validity_range: interval.after(now),
+    }
+  }
+  and {
+    stream.validate_repay(datum, own_ref(), tx(5 * day)),
+    !stream.validate_repay(datum, own_ref(), tx(2 * day)),
+  }
 }

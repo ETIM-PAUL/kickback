@@ -187,3 +187,17 @@ test withdraw_rejects_a_stream_input() {
   let tx = Transaction { ..honest(), extra_signatories: [operator] }
   !pool.validate_withdraw(stream_hash, operator, tx)
 }
+
+test lend_rejects_a_stream_paid_in_another_token() {
+  let other = StreamDatum { ..datum(), pay_policy: operator }
+  let borrowed_other = StreamDatum { ..borrowed(), pay_policy: operator }
+  !lends(lend_tx(other, borrowed_other, pool_holding(funds - 100)))
+}
+
+test lend_rejects_a_returned_output_with_a_reference_script() {
+  let returned = Output {
+    ..pool_holding(funds - 100),
+    reference_script: Some(#"aa"),
+  }
+  !lends(lend_tx(datum(), borrowed(), returned))
+}
