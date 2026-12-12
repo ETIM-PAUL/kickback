@@ -45,7 +45,20 @@ export type Deployment = {
     operator: string;
     reference?: { txHash: string; outputIndex: number };
   };
+  vault?: {
+    scriptHash: string;
+    address: string;
+    feeKey: string;
+    reference?: { txHash: string; outputIndex: number };
+  };
   steps: Step[];
+  /** Scripts from earlier releases of the contracts, kept for the record. */
+  previous?: {
+    stream: Deployment["stream"];
+    pool: Deployment["pool"];
+    vault?: Deployment["vault"];
+    steps: Step[];
+  }[];
 };
 
 export const deploymentPath = (network: string) => `deployments/${network}.json`;
@@ -84,9 +97,8 @@ export async function deploy(
     payPolicy: policyId,
     payName: stringToHex(TOKEN_NAME),
   };
-  const done =
-    loadDeployment(chain.network) ??
-    ({
+  const vault: stream.Vault = { feeKey: keyHash };
+  const fresh = async (): Promise<Deployment> => ({
       network: chain.network,
       deployer: { address, keyHash },
       worker: {
@@ -109,8 +121,34 @@ export async function deploy(
         address: stream.poolAddress(pool, chain.networkId),
         operator: keyHash,
       },
+      vault: {
+        scriptHash: stream.vaultScriptHash(vault),
+        address: stream.vaultAddress(vault, chain.networkId),
+        feeKey: keyHash,
+      },
       steps: [],
-    } satisfies Deployment);
+  });
+  const done = loadDeployment(chain.network) ?? (await fresh());
+  if (done.stream.scriptHash !== stream.streamPolicyId() || done.vault?.scriptHash !== stream.vaultScriptHash(vault)) {
+    // The contracts changed: the old scripts stay on chain, and the steps that
+    // put the current ones there run again. The token and the worker's ada stay.
+    const redone = ["publish-scripts", "fund-pool"];
+    const now = await fresh();
+    done.previous = [
+      ...(done.previous ?? []),
+      {
+        stream: done.stream,
+        pool: done.pool,
+        vault: done.vault,
+        steps: done.steps.filter((x) => redone.includes(x.name)),
+      },
+    ];
+    done.stream = now.stream;
+    done.pool = now.pool;
+    done.vault = now.vault;
+    done.steps = done.steps.filter((x) => !redone.includes(x.name));
+    save(done);
+  }
   if (done.deployer.address !== address) {
     throw new Error(`${deploymentPath(chain.network)} was made by another wallet.`);
   }
@@ -156,11 +194,17 @@ export async function deploy(
       value: {},
       scriptRef: stream.poolScript(pool),
     }),
+    output({
+      address: lockedAddress(chain.networkId),
+      value: {},
+      scriptRef: stream.vaultScript(vault),
+    }),
   ]);
   if (refTx) {
-    // The two outputs were listed first, in this order.
+    // The three outputs were listed first, in this order.
     done.stream.reference = { txHash: refTx, outputIndex: 0 };
     done.pool.reference = { txHash: refTx, outputIndex: 1 };
+    done.vault = { ...done.vault!, reference: { txHash: refTx, outputIndex: 2 } };
     save(done);
   }
 

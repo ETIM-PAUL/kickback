@@ -608,3 +608,223 @@ export function cancelParts(p: {
     validity({ until: p.until }),
   ];
 }
+
+// --- yield vault (mock) ------------------------------------------------------
+
+/** Days a position waits between asking to unstake and being released. */
+export const COOLDOWN_DAYS = 7;
+/** Ada the worker locks with a position, returned on release. */
+const POSITION_ADA = 3_000_000n;
+
+export type Vault = {
+  /** Key hash of the fee key, which receives a tenth of the yield. */
+  feeKey: string;
+};
+
+export type Position = {
+  streamName: string;
+  worker: string;
+  employer: Credential;
+  principal: bigint;
+  cooldown: number;
+  /** When unstaking completes; null until it is requested. */
+  readyAt: number | null;
+};
+
+export function vaultScript(v: Vault) {
+  const validator = bundledBlueprint?.validators.find(
+    (x) => x.title === "yield_vault.yield_vault.spend",
+  );
+  if (!validator) {
+    throw new Error("No vault validator bundled: run `just build` first.");
+  }
+  const code = applyParamsToScript(validator.compiledCode, [streamPolicyId(), v.feeKey]);
+  return { code, version: "V3" as const };
+}
+
+/** What a stream stores in `vault`, and the policy of its position tokens. */
+export const vaultScriptHash = (v: Vault): string =>
+  resolveScriptHash(vaultScript(v).code, "V3");
+
+export function vaultAddress(v: Vault, networkId: number): string {
+  return serializePlutusScript(vaultScript(v), undefined, networkId).address;
+}
+
+export function positionData(p: Position): Data {
+  return mConStr0([
+    p.streamName,
+    p.worker,
+    credentialData(p.employer),
+    p.principal,
+    p.cooldown,
+    p.readyAt === null ? mConStr1([]) : mConStr0([p.readyAt]),
+  ]);
+}
+
+export function parsePosition(utxo: UTxO): Position {
+  const cbor = utxo.output.plutusData;
+  if (!cbor) throw new Error("The position UTxO has no inline datum.");
+  const f = deserializeDatum<any>(cbor).fields;
+  return {
+    streamName: f[0].bytes,
+    worker: f[1].bytes,
+    employer: {
+      kind: Number(f[2].constructor) === 0 ? "key" : "script",
+      hash: f[2].fields[0].bytes,
+    },
+    principal: BigInt(f[3].int),
+    cooldown: Number(f[4].int),
+    readyAt: Number(f[5].constructor) === 0 ? Number(f[5].fields[0].int) : null,
+  };
+}
+
+/** The largest `amount` that `optInYieldParts` accepts if valid until `until`. */
+export function maxYield(d: StreamDatum, held: bigint, until: number): bigint {
+  const needed = accrued(d, until + COOLDOWN_DAYS * d.dayLength) - d.claimed;
+  const free = held - (needed > 0n ? needed : 0n);
+  return free > 0n ? free : 0n;
+}
+
+/** The share of yield a release pays the worker and the fee key. */
+export function yieldSplit(earned: bigint): { worker: bigint; fee: bigint } {
+  const fee = earned / 10n;
+  return { worker: earned - fee, fee };
+}
+
+const checkVault = (d: StreamDatum, vault: Vault): string => {
+  const hash = vaultScriptHash(vault);
+  if (d.vault !== hash) throw new Error("This stream was opened for another vault.");
+  return hash;
+};
+
+/**
+ * Move `amount` of the stream's pay into the vault. The worker's wallet adds the
+ * ada for the position, returned when it is released.
+ */
+export function optInYieldParts(p: {
+  utxo: UTxO;
+  amount: bigint;
+  /** POSIX ms the transaction is valid until; the cooldown is counted from it. */
+  until: number;
+  vault: Vault;
+  networkId: number;
+}): PartEntry[] {
+  const d = parseDatum(p.utxo);
+  const vault = checkVault(d, p.vault);
+  const unit = d.payPolicy + d.payName;
+  const name = heldTokenName(p.utxo);
+  const held = quantity(p.utxo, unit);
+  const position: Position = {
+    streamName: name,
+    worker: d.worker,
+    employer: d.employer,
+    principal: p.amount,
+    cooldown: COOLDOWN_DAYS * d.dayLength,
+    readyAt: null,
+  };
+  return [
+    spendStream(p.utxo, { alternative: 6, fields: [p.amount] }),
+    continuation(
+      p.utxo,
+      { ...d, yieldOptIn: true, yieldPrincipal: p.amount },
+      held - p.amount,
+    ),
+    mint.plutus({
+      script: vaultScript(p.vault),
+      redeemer: { data: mConStr0([]) },
+      assets: { [name]: 1n },
+    }),
+    output({
+      address: vaultAddress(p.vault, p.networkId),
+      value: { lovelace: POSITION_ADA, [unit]: p.amount, [vault + name]: 1n },
+      datum: { type: "inline", data: positionData(position) },
+    }),
+    guard.pubKey({ keyHash: d.worker }),
+    validity({ until: p.until }),
+  ];
+}
+
+/**
+ * Start the cooldown. `signer` is the worker's key hash, or the employer's if it
+ * is a key. `addPay` tops the position up: how the mock vault pays yield.
+ */
+export function requestUnstakeParts(p: {
+  positionUtxo: UTxO;
+  vault: Vault;
+  signer: string;
+  until: number;
+  /** Pay token (policy + name, hex) and amount added to the position. */
+  addPay?: { unit: string; amount: bigint };
+}): PartEntry[] {
+  const position = parsePosition(p.positionUtxo);
+  const until = wholeSecond(p.until);
+  const value: Record<string, bigint> = {};
+  for (const a of p.positionUtxo.output.amount) value[a.unit] = BigInt(a.quantity);
+  if (p.addPay) value[p.addPay.unit] = (value[p.addPay.unit] ?? 0n) + p.addPay.amount;
+  return [
+    spend.plutus({
+      utxo: p.positionUtxo,
+      script: vaultScript(p.vault),
+      redeemer: { data: mConStr0([]) },
+    }),
+    output({
+      address: p.positionUtxo.output.address,
+      value,
+      datum: {
+        type: "inline",
+        data: positionData({ ...position, readyAt: until + position.cooldown }),
+      },
+    }),
+    guard.pubKey({ keyHash: p.signer }),
+    validity({ until }),
+  ];
+}
+
+/**
+ * Bring a released position home: the principal returns to the stream, the
+ * worker gets the ada and nine tenths of the yield, the fee key the rest.
+ */
+export function returnYieldParts(p: {
+  utxo: UTxO;
+  positionUtxo: UTxO;
+  vault: Vault;
+  /** POSIX ms the transaction is valid from, at or after the position's `readyAt`. */
+  from: number;
+  /** The worker's key hash, or the employer's if it is a key. */
+  signer: string;
+  workerAddress: string;
+  feeAddress: string;
+}): PartEntry[] {
+  const d = parseDatum(p.utxo);
+  checkVault(d, p.vault);
+  const position = parsePosition(p.positionUtxo);
+  const unit = d.payPolicy + d.payName;
+  const inVault = quantity(p.positionUtxo, unit);
+  const { worker, fee } = yieldSplit(inVault - position.principal);
+  const workerValue: Record<string, bigint> = {
+    lovelace: quantity(p.positionUtxo, "lovelace"),
+  };
+  if (worker > 0n) workerValue[unit] = worker;
+  return [
+    spendStream(p.utxo, { alternative: 7, fields: [] }),
+    continuation(
+      p.utxo,
+      { ...d, yieldPrincipal: 0n },
+      quantity(p.utxo, unit) + position.principal,
+    ),
+    spend.plutus({
+      utxo: p.positionUtxo,
+      script: vaultScript(p.vault),
+      redeemer: { data: mConStr1([]) },
+    }),
+    mint.plutus({
+      script: vaultScript(p.vault),
+      redeemer: { data: mConStr1([]) },
+      assets: { [position.streamName]: -1n },
+    }),
+    output({ address: p.workerAddress, value: workerValue }),
+    fee > 0n && output({ address: p.feeAddress, value: { [unit]: fee } }),
+    guard.pubKey({ keyHash: p.signer }),
+    validity({ from: wholeSecond(p.from) }),
+  ];
+}

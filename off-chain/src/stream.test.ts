@@ -3,10 +3,13 @@ import {
   accrued,
   advanceFee,
   maxAdvance,
+  maxYield,
   nextUnlock,
   type StreamDatum,
   streamTokenName,
   unlocked,
+  vaultScriptHash,
+  yieldSplit,
 } from "./stream.js";
 
 const day = 86_400_000;
@@ -45,5 +48,27 @@ describe("stream", () => {
 
   it("accrues by the second", () => {
     expect(accrued(month, 10 * day + day / 2)).toBe(1_050_000_000n);
+  });
+});
+
+describe("yield vault", () => {
+  const weekly = { ...month, intervalDays: 7, claimed: 0n } as StreamDatum;
+
+  it("keeps a week of pay in the stream, like the validator", () => {
+    // The case opt_in_moves_unneeded_pay_into_the_vault: day 5, cooldown to day 12.
+    expect(maxYield(weekly, 3_100_000_000n, 5 * day)).toBe(1_900_000_000n);
+    expect(maxYield(weekly, 1_000n, 5 * day)).toBe(0n);
+  });
+
+  it("splits yield nine tenths to the worker, rounding the fee down", () => {
+    expect(yieldSplit(1000n)).toEqual({ worker: 900n, fee: 100n });
+    expect(yieldSplit(19n)).toEqual({ worker: 18n, fee: 1n });
+    expect(yieldSplit(0n)).toEqual({ worker: 0n, fee: 0n });
+  });
+
+  it("binds positions to the stream and the fee key", () => {
+    const a = vaultScriptHash({ feeKey: "aa".repeat(28) });
+    expect(a).toHaveLength(56);
+    expect(vaultScriptHash({ feeKey: "bb".repeat(28) })).not.toBe(a);
   });
 });

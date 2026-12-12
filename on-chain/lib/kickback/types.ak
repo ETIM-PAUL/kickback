@@ -58,10 +58,15 @@ pub type VaultDatum {
   principal: Int,
   cooldown: Int,
   ready_at: Option<Int>,
-  worker_share: Int,
 }
 
 pub type VaultRedeemer {
   RequestUnstake
   Release
+}
+
+/// A position token is minted when a stream opts in and burned on release.
+pub type VaultMint {
+  Enter
+  Exit
 }

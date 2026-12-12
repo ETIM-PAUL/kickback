@@ -119,7 +119,7 @@ advance, or 0.
 | `TakeAdvance { amount, fee }` | worker | See below. Value unchanged. | `advance` set |
 | `Repay` | anyone | lower >= `advance.due_time`, `owed <= unlocked(lower) - claimed`. The pool receives `owed`. | `claimed += owed`, advance cleared |
 | `OptInYield { amount }` | worker | See below. | `yield_opt_in`, `yield_principal` |
-| `ReturnYield` | worker or employer | The vault position for this stream is spent and its funds return here. | `yield_principal = 0` |
+| `ReturnYield` | worker or employer | Exactly one vault input, holding this stream's position token, with principal = `yield_principal`. Pay token grows by exactly that principal. | `yield_principal = 0` |
 
 **Final claim.** If `claimed + amount = total`, the stream token is burned, there
 is no continuing output, and the employer receives at least the input's ada.
@@ -149,12 +149,26 @@ debt would block `Cancel`.
 A repayment counts only if the pool can spend it: no datum hash and no reference
 script.
 
-**OptInYield.** Interval is 7 or 14, no position open, `amount > 0`, and what
-stays covers everything accruing in the next 7 days:
+**OptInYield.** Interval is 7 or 14, no position open, no open advance,
+`amount > 0`, and what stays covers everything accruing in the next 7 days:
 
 ```text
 held - amount >= accrued(upper + 7 days) - claimed
 ```
+
+The same transaction mints one position token (policy = the vault, name = the
+stream token's name) and creates one output at the vault holding `amount` of the
+pay token and that token, with an inline `VaultDatum` for this stream and
+`principal = amount`, `cooldown = 7 * day_length`, `ready_at = None`. The ada for
+that output comes from the worker, not the stream. The stream's own ada and
+datum otherwise stay as they were; `yield_opt_in` becomes `True` (the risk screen
+is accepted when the worker signs).
+
+**While a position is open** (`yield_principal > 0`), `Cancel` and the final
+`Claim` are refused: pay in the vault would be orphaned. The employer or the
+worker asks the vault to unstake, waits out the cooldown, and `ReturnYield`
+brings the pay home. Other redeemers keep working on what the stream still
+holds.
 
 ## Advance pool
 
@@ -169,18 +183,26 @@ UTxO. The operator merges small ones by withdrawing and depositing again.
 
 ## Yield vault (mock, preprod only)
 
-A position records the stream token name, worker, employer, principal, cooldown,
-the time unstaking completes and the share reserved for the worker.
+Parameters: the stream script hash and the fee key. The vault script is also the
+policy of the position tokens.
 
-| Redeemer | Rules |
+A position is one UTxO holding the pay token, a position token and the worker's
+ada, with a datum recording the stream token name, worker, employer, principal,
+cooldown and the time unstaking completes (`ready_at`). Anyone can send funds to
+the vault address, but only a position holding its token is real, and only the
+stream's `OptInYield` can mint that token (the vault's `Enter` mint rule requires
+a stream input spent with `OptInYield`, naming that stream's token).
+
+| Rule | Conditions |
 | --- | --- |
-| `RequestUnstake` | Worker or employer. Sets the completion time to upper + cooldown (7 days). |
-| `Release` | Cooldown over. If the stream is open, the funds return to it. If it was cancelled, the worker's share goes to the worker and the rest to the employer. |
+| `Enter` (mint) | One position token named after the stream token, and a stream input spent with `OptInYield`. |
+| `Exit` (mint) | Burns only. |
+| `RequestUnstake` | Worker, or employer (key or script). `ready_at` unset. Sets `ready_at = upper + cooldown`. One output back at the same address, same datum otherwise, holding at least everything the input held and nothing new except more of what it held. Extra pay added here is the mock's yield. |
+| `Release` | Lower bound >= `ready_at`. Exactly one stream input, with that stream's token and spent with `ReturnYield`. The position token is burned. With `earned` = pay held - principal and `fee = earned / 10` (rounded down): the worker receives at least `earned - fee` of the pay token and at least the position's ada, and the fee key receives at least `fee`. The principal goes to the stream, which its own `ReturnYield` rule enforces. |
 
-Cancelling a stream with an open position also spends the position, records any
-`due` that the stream could not cover as the worker's share, and starts the
-cooldown. Yield above principal is split 90% worker, 10% Kickback. The mock vault
-pays no losses; a real vault needs a rule for returning less than principal.
+Yield is split 90% worker, 10% Kickback. The mock vault pays no losses; a real
+vault needs a rule for returning less than principal. In the mock, someone adds
+funds to the position when asking to unstake; nothing is earned on its own.
 
 ## Invariants
 
@@ -197,6 +219,13 @@ pays no losses; a real vault needs a rule for returning less than principal.
 9. The deposit returns to the employer when a stream closes.
 
 ## Open decisions
+
+- **Cancel waits for a position.** Cancelling a stream with pay in the vault is
+  refused until it is returned (at least the 7-day cooldown, which either party
+  can start). The original plan had `Cancel` spend the position too; that needs
+  the vault to split a position between worker and employer, which the mock does
+  not do. Accrued pay stays safe: the stream keeps a week of it at all times.
+- **The worker's yield share is paid out, not credited to the stream.**
 
 - **Top-ups apply to the whole period**, so the elapsed share of a bonus unlocks
   at the next boundary. The alternative, spreading it only over the remaining

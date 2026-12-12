@@ -79,7 +79,7 @@ afterAll(() => {
 
     // Both scripts sit on-chain at the locked address.
     const locked = await provider.fetchAddressUTxOs(lockedAddress(0));
-    for (const ref of [done.stream.reference!, done.pool.reference!]) {
+    for (const ref of [done.stream.reference!, done.pool.reference!, done.vault!.reference!]) {
       expect(
         locked.some((u) => u.input.txHash === ref.txHash && u.input.outputIndex === ref.outputIndex),
       ).toBe(true);

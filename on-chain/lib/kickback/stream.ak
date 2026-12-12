@@ -13,7 +13,7 @@ use cardano/transaction.{
 }
 use contracts_library/authorization
 use kickback/schedule
-use kickback/types.{Advance, StreamDatum}
+use kickback/types.{Advance, StreamDatum, VaultDatum}
 
 /// Name of the stream token for the output at `index` of the opening
 /// transaction. Unique because `seed` can only be spent once.
@@ -122,6 +122,8 @@ pub fn validate_claim(
     if claimed == schedule.total(datum) {
       and {
         closes(name, script, tx)?,
+        // Funds in the vault would be orphaned.
+        (datum.yield_principal == 0)?,
         // The deposit returns to the employer.
         (lovelace_paid(tx.outputs, datum.employer) >= assets.lovelace_of(
           own.value,
@@ -276,7 +278,146 @@ pub fn validate_cancel(
       datum,
     ))?,
     repays_pool(datum, tx.outputs)?,
+    // Pay in the vault must come back first: the employer or the worker asks to
+    // unstake, and `ReturnYield` brings it home after the cooldown.
+    (datum.yield_principal == 0)?,
     closes(name, script, tx)?,
+  }
+}
+
+/// `OptInYield`: the worker moves `amount` of pay that is not needed soon into
+/// the yield vault. What stays must cover everything that can accrue in the next
+/// seven days, so the worker can always claim while the cooldown runs.
+pub fn validate_opt_in_yield(
+  datum: StreamDatum,
+  amount: Int,
+  own_ref: OutputReference,
+  tx: Transaction,
+) -> Bool {
+  let (own, script) = own_stream(own_ref, tx)
+  let name = stream_name(own, script)
+  // A late bound keeps more money in the stream.
+  expect Finite(latest) = tx.validity_range.upper_bound.bound_type
+  let held = assets.quantity_of(own.value, datum.pay_policy, datum.pay_name)
+  let cooldown = 7 * datum.day_length
+  let position = VaultDatum {
+    stream_name: name,
+    worker: datum.worker,
+    employer: datum.employer,
+    principal: amount,
+    cooldown,
+    ready_at: None,
+  }
+
+  and {
+    list.has(tx.extra_signatories, datum.worker)?,
+    list.has([7, 14], datum.interval_days)?,
+    (datum.yield_principal == 0)?,
+    (datum.advance == None)?,
+    (amount > 0)?,
+    (held - amount >= schedule.accrued(datum, latest + cooldown) - datum.claimed)?,
+    (datum.vault != script)?,
+    (dict.to_pairs(assets.tokens(tx.mint, datum.vault)) == [Pair(name, 1)])?,
+    one_position(datum, name, position, amount, tx.outputs)?,
+    continues(
+      own,
+      script,
+      name,
+      datum,
+      StreamDatum { ..datum, yield_opt_in: True, yield_principal: amount },
+      held - amount,
+      tx,
+    )?,
+  }
+}
+
+/// `ReturnYield`: the position is released and its principal comes back. Either
+/// side may bring it home; it can only go to the stream.
+pub fn validate_return_yield(
+  datum: StreamDatum,
+  own_ref: OutputReference,
+  tx: Transaction,
+) -> Bool {
+  let (own, script) = own_stream(own_ref, tx)
+  let name = stream_name(own, script)
+  let held = assets.quantity_of(own.value, datum.pay_policy, datum.pay_name)
+
+  and {
+    or {
+      list.has(tx.extra_signatories, datum.worker),
+      authorization.is_authorized(
+        datum.employer,
+        tx.extra_signatories,
+        tx.withdrawals,
+      ),
+    }?,
+    (datum.yield_principal > 0)?,
+    // The real position, the one holding this stream's position token.
+    spends_position(datum, name, tx.inputs)?,
+    continues(
+      own,
+      script,
+      name,
+      datum,
+      StreamDatum { ..datum, yield_principal: 0 },
+      held + datum.yield_principal,
+      tx,
+    )?,
+  }
+}
+
+/// Exactly one output at the vault: the position the stream records.
+fn one_position(
+  datum: StreamDatum,
+  name: AssetName,
+  position: VaultDatum,
+  amount: Int,
+  outputs: List<Output>,
+) -> Bool {
+  expect [output] = list.filter(
+    outputs,
+    fn(output) { output.address.payment_credential == Script(datum.vault) },
+  )
+  expect InlineDatum(data) = output.datum
+  expect found: VaultDatum = data
+
+  and {
+    (found == position)?,
+    (assets.quantity_of(output.value, datum.pay_policy, datum.pay_name) == amount)?,
+    (assets.quantity_of(output.value, datum.vault, name) == 1)?,
+    (output.reference_script == None)?,
+    list.all(
+      assets.flatten(output.value),
+      fn(entry) {
+        let (policy, asset, _) = entry
+        or {
+          policy == assets.ada_policy_id,
+          policy == datum.pay_policy && asset == datum.pay_name,
+          policy == datum.vault && asset == name,
+        }
+      },
+    )?,
+  }
+}
+
+/// The only vault input, holding this stream's position token, with the
+/// principal the stream recorded.
+fn spends_position(
+  datum: StreamDatum,
+  name: AssetName,
+  inputs: List<Input>,
+) -> Bool {
+  expect [input] = list.filter(
+    inputs,
+    fn(input) { input.output.address.payment_credential == Script(datum.vault) },
+  )
+  expect InlineDatum(data) = input.output.datum
+  expect found: VaultDatum = data
+
+  and {
+    (assets.quantity_of(input.output.value, datum.vault, name) == 1)?,
+    (found.stream_name == name)?,
+    (found.principal == datum.yield_principal)?,
   }
 }
 
