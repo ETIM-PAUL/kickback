@@ -9,6 +9,7 @@ import { indexer, network, pool, provider, vault } from "./chain.js";
 import { decodeProposal, encodeProposal, parseMembers, type Proposal, type Review, review, type Treasury } from "./dao.js";
 import { short, units } from "./format.js";
 import { DAY, DEMO_DAY, earnedPercent, parseAmount, workerKeyHash } from "./payroll.js";
+import { Export } from "./Export.js";
 import { History, money, TOKEN, useRun, useStreams } from "./shared.js";
 import { explorer, reason } from "./tx.js";
 import type { Connected } from "./useWallet.js";
@@ -103,6 +104,7 @@ export function TreasuryScreen({ connected }: { connected: Connected }) {
           {error && <p className="error">{error}</p>}
           {isMember && <Grant treasury={treasury} propose={propose} busy={building} />}
           <Grants treasury={treasury} propose={propose} busy={building} canSign={isMember} />
+          <Export filter={{ employer: dao.treasuryHash(treasury) }} />
         </>
       )}
     </>

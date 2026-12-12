@@ -5,6 +5,7 @@ import { useCallback, useState } from "react";
 import { Advance } from "./Advance.js";
 import { indexer, pool, vault } from "./chain.js";
 import { DAY, earnedPercent } from "./payroll.js";
+import { Export } from "./Export.js";
 import { History, money, type Run, Tile, TOKEN, useRun, useStreams } from "./shared.js";
 import type { Connected } from "./useWallet.js";
 import { Parked, YieldOptIn } from "./Yield.js";
@@ -78,6 +79,7 @@ export function Worker({ connected }: { connected: Connected }) {
           <p className="error">Claiming needs a little test ada for the fee.</p>
         )}
       </section>
+      <Export filter={{ worker: connected.keyHash }} />
     </>
   );
 }

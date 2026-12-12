@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { addressFor, remember } from "./addressBook.js";
 import { indexer, pool, vault } from "./chain.js";
 import { short, units } from "./format.js";
+import { Export } from "./Export.js";
 import { History, money, type Run, Tile, TOKEN, useRun, useStreams } from "./shared.js";
 import {
   checkRows,
@@ -61,6 +62,7 @@ export function Employer({ connected }: { connected: Connected }) {
           <StreamCard key={r.name} record={r} connected={connected} run={run} busy={busy} now={now} />
         ))}
       </section>
+      <Export filter={{ employer: connected.keyHash }} />
     </>
   );
 }

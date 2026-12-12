@@ -33,6 +33,7 @@ worker can see it, and earned pay is available through the month.
 | Worker | Advance against pay earned toward the next unlock, 2% fee, repaid from the next claim | Yes |
 | Worker | Yield opt-in on 7 or 14-day unlocks, behind a risk screen (**mock vault**, 7-day cooldown, 90/10 split) | Yes |
 | DAOs, funders | A multisig (m-of-n) treasury as the employer: members review and co-sign each grant, top-up and stop | Yes |
+| Both | Monthly CSV ledger and PDF payslips with transaction hashes, closed streams included | Yes |
 
 Each stream's refundable ada deposit sits at an address carrying the employer's
 staking key, so it stays in their stake delegation.
@@ -160,6 +161,6 @@ builders, indexer, app and their tests are this project's own work.
 
 ## Next
 
-Payslip and CSV export, a hosted app, and real
+A hosted app, and real
 USDCx. The planned revenue is a per-stream fee to employers, the 2% advance fee
 and a share of yield.

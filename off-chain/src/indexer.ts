@@ -5,7 +5,7 @@
 //   const index = createIndexer({ kind: "koios", url: "https://preprod.koios.rest/api/v1" });
 //   const mine = await index.streams({ worker: keyHash });
 //   const events = await index.history(mine[0].name);
-import type { UTxO } from "@meshsdk/core";
+import { deserializeAddress, type UTxO } from "@meshsdk/core";
 
 import {
   parseDatumCbor,
@@ -82,6 +82,23 @@ export type StreamEvent = {
   amount?: bigint;
 };
 
+/** What one transaction of a stream moved, in pay token. */
+export type Entry = {
+  kind: EventKind;
+  txHash: string;
+  /** POSIX ms. */
+  time: number;
+  /** Net change of the worker's holdings; positive is money received. */
+  worker: bigint;
+  /** Net change of the employer's holdings; negative is money paid in. */
+  employer: bigint;
+  /** Advance fee settled by this transaction, out of the worker's pay. */
+  fee: bigint;
+};
+
+/** A stream's whole record, whether or not it is still open. */
+export type StreamAccount = { name: string; datum: StreamDatum; entries: Entry[] };
+
 export type Indexer = {
   /** Every live UTxO holding a token of `policy`, by token name. */
   holders(policy: string): Promise<{ name: string; utxo: UTxO }[]>;
@@ -90,6 +107,10 @@ export type Indexer = {
   streams(filter?: StreamFilter): Promise<StreamRecord[]>;
   stream(name: string): Promise<StreamRecord | null>;
   history(name: string): Promise<StreamEvent[]>;
+  /** The name of every stream token of `policy` ever minted, burned ones too. */
+  names(policy: string): Promise<string[]>;
+  /** The records of every stream matching `filter`, closed ones included. */
+  accounts(filter?: StreamFilter): Promise<StreamAccount[]>;
   /** Vault positions, for the vault whose script hash (and policy) is `vault`. */
   positions(vault: string): Promise<PositionRecord[]>;
 };
@@ -170,8 +191,13 @@ const fromKoios = (o: KoiosOut): Out => ({
   datum: o.inline_datum?.bytes,
 });
 
-function koios(api: Api): Pick<Indexer, "holders" | "txsOf"> {
+function koios(api: Api): Pick<Indexer, "holders" | "txsOf" | "names"> {
   return {
+    async names(policy) {
+      const rows = await get<{ asset_name: string }[]>(api, `policy_asset_list?_asset_policy=${policy}`);
+      return rows.map((r) => r.asset_name);
+    },
+
     async holders(policy) {
       const rows = await get<{ asset_name: string; quantity: string }[]>(
         api,
@@ -238,7 +264,7 @@ type BfOut = {
   reference?: boolean;
 };
 
-function blockfrost(api: Api): Pick<Indexer, "holders" | "txsOf"> {
+function blockfrost(api: Api): Pick<Indexer, "holders" | "txsOf" | "names"> {
   /** Tokens of `policy` that still exist. */
   async function liveUnits(policy: string): Promise<string[]> {
     const listed: { asset: string; quantity: string }[] = [];
@@ -252,7 +278,23 @@ function blockfrost(api: Api): Pick<Indexer, "holders" | "txsOf"> {
     return listed.filter((r) => BigInt(r.quantity) > 0n).map((r) => r.asset);
   }
 
+  /** Every unit of `policy` ever minted, with what is left of it. */
+  async function minted(policy: string): Promise<Map<string, bigint>> {
+    const listed: { asset: string; quantity: string }[] = [];
+    for (let page = 1; ; page++) {
+      const rows = await maybe<typeof listed>(api, `assets/policy/${policy}?count=100&page=${page}`);
+      if (rows === undefined) return history(policy);
+      listed.push(...rows);
+      if (rows.length < 100) break;
+    }
+    return new Map(listed.map((r) => [r.asset, BigInt(r.quantity)]));
+  }
+
   async function unitsFromHistory(policy: string): Promise<string[]> {
+    return [...(await history(policy))].filter(([, n]) => n > 0n).map(([unit]) => unit);
+  }
+
+  async function history(policy: string): Promise<Map<string, bigint>> {
     const net = new Map<string, bigint>();
     for (let page = 1; ; page++) {
       const rows = await get<{ unit: string; quantity: number | string; mint_type: string }[]>(
@@ -266,7 +308,7 @@ function blockfrost(api: Api): Pick<Indexer, "holders" | "txsOf"> {
       }
       if (rows.length < 100) break;
     }
-    return [...net].filter(([, n]) => n > 0n).map(([unit]) => unit);
+    return net;
   }
 
   const out = (txHash: string, o: BfOut): Out => ({
@@ -277,6 +319,10 @@ function blockfrost(api: Api): Pick<Indexer, "holders" | "txsOf"> {
     datum: o.inline_datum ?? undefined,
   });
   return {
+    async names(policy) {
+      return [...(await minted(policy)).keys()].map((unit) => unit.slice(56));
+    },
+
     async holders(policy) {
       const assets = await liveUnits(policy);
       const found = await mapPool(assets, 4, async (unit) => {
@@ -383,6 +429,44 @@ export function eventsOf(txs: ChainTx[], unit: string): StreamEvent[] {
   return events;
 }
 
+const paymentHash = (address: string): string => {
+  const parts = deserializeAddress(address);
+  return parts.pubKeyHash || parts.scriptHash;
+};
+
+/** A stream's record from its transactions; null if it never held a datum. */
+export function accountOf(txs: ChainTx[], unit: string, name: string): StreamAccount | null {
+  let first: StreamDatum | null = null;
+  const entries: Entry[] = [];
+  for (const tx of txs) {
+    const input = tx.inputs.find((o) => heldBy(o, unit));
+    const output = tx.outputs.find((o) => heldBy(o, unit));
+    const before = input?.datum ? parseDatumCbor(input.datum) : null;
+    const after = output?.datum ? parseDatumCbor(output.datum) : null;
+    const datum = before ?? after;
+    if (!datum) continue;
+    first ??= datum;
+    const kind = classify(before, after, tx.time);
+    if (!kind) continue;
+
+    const pay = datum.payPolicy + datum.payName;
+    const held = (outs: Out[], hash: string) =>
+      outs
+        .filter((o) => paymentHash(o.address) === hash)
+        .reduce((sum, o) => sum + BigInt(o.amount.find((a) => a.unit === pay)?.quantity ?? 0), 0n);
+    const moved = (hash: string) => held(tx.outputs, hash) - held(tx.inputs, hash);
+    entries.push({
+      kind,
+      txHash: tx.hash,
+      time: tx.time,
+      worker: moved(datum.worker),
+      employer: moved(datum.employer.hash),
+      fee: before?.advance && !after?.advance ? before.advance.fee : 0n,
+    });
+  }
+  return first ? { name, datum: first, entries } : null;
+}
+
 // --- the indexer -------------------------------------------------------------
 
 export function createIndexer(api: Api): Indexer {
@@ -418,6 +502,20 @@ export function createIndexer(api: Api): Indexer {
     async history(name) {
       const unit = policy() + name;
       return eventsOf(await backend.txsOf(unit), unit);
+    },
+
+    async accounts(filter = {}) {
+      const id = policy();
+      const found = await mapPool(await backend.names(id), 4, async (name) =>
+        accountOf(await backend.txsOf(id + name), id + name, name),
+      );
+      return found.filter(
+        (a): a is StreamAccount =>
+          !!a &&
+          (!filter.worker || a.datum.worker === filter.worker) &&
+          (!filter.employer || a.datum.employer.hash === filter.employer) &&
+          (!filter.pool || a.datum.pool === filter.pool),
+      );
     },
 
     async positions(vault) {

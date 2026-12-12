@@ -1,7 +1,7 @@
-import { serializeData } from "@meshsdk/core";
+import { pubKeyAddress, serializeAddressObj, serializeData } from "@meshsdk/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { classify, createIndexer, eventsOf } from "./indexer.js";
+import { accountOf, classify, createIndexer, eventsOf } from "./indexer.js";
 import {
   datumData,
   streamPolicyId,
@@ -160,5 +160,41 @@ describe("koios history", () => {
     await createIndexer({ kind: "koios", url: "https://koios.test/api/v1" }).txsOf("00".repeat(28));
 
     expect(bodies[0]).toMatchObject({ _scripts: true, _bytecode: true, _inputs: true });
+  });
+});
+
+describe("accounts", () => {
+  const unit = "aa".repeat(28) + "01";
+  const pay = base.payPolicy + base.payName;
+  const out = (hash: string, amount: bigint, extra: { unit: string; quantity: string }[] = [], datum?: string) => ({
+    txHash: "t",
+    index: 0,
+    address: serializeAddressObj(pubKeyAddress(hash), 0),
+    amount: [{ unit: pay, quantity: String(amount) }, ...extra],
+    datum,
+  });
+  const stream = (d: StreamDatum, held: bigint) =>
+    out("77".repeat(28), held, [{ unit, quantity: "1" }], cbor(d));
+  const employer = base.employer.hash;
+  const worker = base.worker;
+
+  it("counts what each side really paid and received", () => {
+    const owing = { ...base, advance: { amount: 100n, fee: 2n, dueTime: day } };
+    const account = accountOf(
+      [
+        // The employer pays 3100 in and gets their change back.
+        { hash: "a", time: 1, height: 1, inputs: [out(employer, 5_000n)], outputs: [stream(base, 3_100n), out(employer, 1_900n)] },
+        { hash: "b", time: 2, height: 2, inputs: [stream(base, 3_100n)], outputs: [stream(owing, 3_100n), out(worker, 100n)] },
+        // 300 unlocked: 102 goes back to the pool, the worker gets the rest.
+        { hash: "c", time: 3, height: 3, inputs: [stream(owing, 3_100n), out(worker, 100n)], outputs: [stream({ ...base, claimed: 300n }, 2_800n), out(worker, 298n)] },
+      ],
+      unit,
+      "01",
+    )!;
+    expect(account.entries.map((e) => [e.kind, e.worker, e.employer, e.fee])).toEqual([
+      ["open", 0n, -3_100n, 0n],
+      ["advance", 100n, 0n, 0n],
+      ["claim", 198n, 0n, 2n],
+    ]);
   });
 });
