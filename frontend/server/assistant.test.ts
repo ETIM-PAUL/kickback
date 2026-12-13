@@ -11,9 +11,10 @@ const ask = {
 };
 
 /** A stand-in for the API that answers with `parsed`. */
-const model = (parsed: unknown, stop_reason = "end_turn") => {
-  const parse = vi.fn(async () => ({ stop_reason, parsed_output: parsed }));
-  return { client: { beta: { messages: { parse } } } as unknown as Model, parse };
+const model = (parsed: unknown, { status = "completed", refusal = false } = {}) => {
+  const output = refusal ? [{ type: "message", content: [{ type: "refusal", refusal: "No." }] }] : [];
+  const parse = vi.fn(async () => ({ status, output, output_parsed: parsed }));
+  return { client: { responses: { parse } } as unknown as Model, parse };
 };
 
 describe("drafting a batch", () => {
@@ -34,12 +35,13 @@ describe("drafting a batch", () => {
 
     const sent = (parse.mock.calls[0] as unknown as [any])[0];
     expect(sent.model).toBe(MODEL);
-    expect(sent.output_config.format.type).toBe("json_schema");
-    expect(sent.messages[0].content).toContain("Ada");
+    expect(sent.text.format.type).toBe("json_schema");
+    expect(sent.store).toBe(false);
+    expect(sent.input).toContain("Ada");
   });
 
   it("does not use a refused or cut-off answer", async () => {
-    await expect(draftBatch(model(null, "refusal").client, ask)).rejects.toThrow("declined");
-    await expect(draftBatch(model({ payments: [] }, "max_tokens").client, ask)).rejects.toThrow("usable");
+    await expect(draftBatch(model(null, { refusal: true }).client, ask)).rejects.toThrow("declined");
+    await expect(draftBatch(model({ payments: [] }, { status: "incomplete" }).client, ask)).rejects.toThrow("usable");
   });
 });

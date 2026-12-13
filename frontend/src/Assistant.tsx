@@ -16,7 +16,7 @@ export function Assistant({ onDraft }: { onDraft: (batch: Batch) => void }) {
   const [person, setPerson] = useState({ name: "", role: "", address: "" });
   const [text, setText] = useState("");
   const [configured, setConfigured] = useState<boolean | null>(null);
-  // A hosted copy has no server of its own, so there is nothing to switch on.
+  // A copy served as static files only has no server to switch on.
   const [hosted, setHosted] = useState(false);
   const [state, setState] = useState<{ busy?: boolean; error?: string; notes?: string }>({});
 
@@ -89,12 +89,12 @@ export function Assistant({ onDraft }: { onDraft: (batch: Batch) => void }) {
       )}
       {configured === false && (
         <p className="muted small-print">
-          To switch the assistant on, run <code>ant auth login</code>, or set <code>ANTHROPIC_API_KEY</code> in{" "}
-          <code>frontend/.env.local</code>. Then restart the app.
+          To switch the assistant on, set <code>OPENAI_API_KEY</code> for the server: in{" "}
+          <code>frontend/.env.local</code> when you run the app yourself, then restart it.
         </p>
       )}
       <p className="muted small-print">
-        Your sentence and your team's names and roles are sent to Claude. Addresses stay in this browser, and
+        Your sentence and your team's names and roles are sent to OpenAI. Addresses stay in this browser, and
         nothing is signed for you.
       </p>
       {state.notes && <p role="status">{state.notes}</p>}

@@ -26,7 +26,7 @@ Other libraries
   aiken-lang/stdlib v4.0.0 (Apache-2.0)  https://github.com/aiken-lang/stdlib
   @meshsdk/core 2.0.1 (Apache-2.0)       https://github.com/MeshJS/mesh
   @meshsdk/core-cst 2.0.1 (Apache-2.0)   https://github.com/MeshJS/mesh
-  @anthropic-ai/sdk 1.20.0 (Apache-2.0)  https://github.com/anthropics/anthropic-sdk-typescript
+  openai 7.74.0 (Apache-2.0)             https://github.com/openai/openai-node
   zod 4 (MIT)                            https://github.com/colinhacks/zod
   dotenv 16 (BSD-2-Clause)               https://github.com/motdotla/dotenv
   react, react-dom 19 (MIT)              https://github.com/facebook/react
@@ -42,4 +42,4 @@ Fonts, self-hosted through the @fontsource-variable packages (SIL OFL 1.1)
   typescript 5 (Apache-2.0), tsx (MIT), vitest (MIT), for building and testing
 
 Services and tools: Koios or Blockfrost (chain data), Aiken (compiler),
-Yaci DevKit (local devnet), just (task runner), Claude API (payroll drafts).
+Yaci DevKit (local devnet), just (task runner), OpenAI API (payroll drafts).

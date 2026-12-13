@@ -27,7 +27,7 @@ worker can see it, and earned pay is available through the month.
 | For | Feature | In the app |
 | --- | --- | --- |
 | Employer | Lock a period's pay for one worker, or up to 20 in one transaction | Yes |
-| Employer | Payroll by text: a sentence becomes a draft batch, which the employer checks and signs (needs a Claude API key) | Yes |
+| Employer | Payroll by text: a sentence becomes a draft batch, which the employer checks and signs (needs an OpenAI API key) | Yes |
 | Employer | Dashboard, top-up without moving the end date, cancel (worker keeps what they earned) | Yes |
 | Worker | Choose daily, 3, 7 or 14-day unlocks in the first 3 days | Yes |
 | Worker | Live earnings, countdown, claim, history | Yes |
@@ -54,8 +54,8 @@ Blockfrost, copy `frontend/.env.example` to `frontend/.env.local` and set
 `BLOCKFROST_API_KEY`. The key stays in the local server and is never sent to the
 browser.
 
-Payroll by text (on the **Payroll** tab) calls Claude. Run `ant auth login`, or
-set `ANTHROPIC_API_KEY` in `frontend/.env.local`, and restart. Everything else
+Payroll by text (on the **Payroll** tab) calls OpenAI. Set `OPENAI_API_KEY` in
+`frontend/.env.local` and restart. Everything else
 works without it.
 
 **Trying it**
@@ -132,15 +132,16 @@ The full record is
 **Hosting it**
 
 The build is a static site. `frontend/public/vercel.json` sends chain requests to
-public preprod Koios, so no server or key is needed:
+public preprod Koios, so reading the chain needs no server or key. Payroll by
+text is one Vercel function, built into `dist/api`; set `OPENAI_API_KEY` in the
+Vercel project to switch it on. Anyone who can open the site can then spend that
+key, so set a spending limit on it:
 
 ```bash
 just frontend                      # once, to build what the app needs; stop it with Ctrl+C
 cd frontend && npm run build
 vercel deploy dist --prod          # after `vercel login`
 ```
-
-A hosted copy has no payroll by text, which needs the local server and a key.
 
 ## How it works
 
@@ -153,15 +154,16 @@ Two validators hold the value, one stream UTxO per worker per period:
 
 A third, mock **yield vault** (`vault.ak`) stands in for a real yield source.
 Transactions are built in the browser, the wallet signs, and the validators
-decide. The only server code is in the local dev server: it passes chain
-requests to Koios or Blockfrost, and sends a payroll request and the team's
-names and roles (no addresses) to Claude. It holds no wallet key. Datums, redeemers and invariants are in
+decide. The only server code passes chain requests to Koios or Blockfrost, and
+sends a payroll request and the team's names and roles (no addresses) to
+OpenAI. It runs in the local dev server, or on Vercel when hosted, and holds no
+wallet key. Datums, redeemers and invariants are in
 [spec/kickback.md](spec/kickback.md).
 
 ```
 on-chain/    Aiken validators and tests
 off-chain/   MeshJS transaction builders, indexer, devnet tests, preprod deploy
-frontend/    Vite + React app; server/ drafts payroll with Claude
+frontend/    Vite + React app; server/ drafts payroll with OpenAI
 devnet/      Yaci DevKit
 spec/        Protocol specification
 blueprint/   CIP-57 blueprint, written by the on-chain build
@@ -185,8 +187,8 @@ builders, indexer, app and their tests are this project's own work.
   addresses in the employer's browser; on another device, paste it again to
   cancel.
 - A treasury's unused funds stay in it: the app has no withdrawal screen yet.
-- The app is served by a local development server, which also relays chain
-  requests.
+- A hosted copy reads the chain through public Koios, which limits how often it
+  can be asked.
 
 ## Next
 
