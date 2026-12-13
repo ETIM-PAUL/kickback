@@ -33,6 +33,12 @@ Other libraries
   vite 8, @vitejs/plugin-react (MIT)     https://github.com/vitejs/vite
   vite-plugin-node-polyfills (MIT)       https://github.com/davidmyersdev/vite-plugin-node-polyfills
   vite-plugin-wasm (MIT)                 https://github.com/Menci/vite-plugin-wasm
+  @phosphor-icons/react (MIT)            https://github.com/phosphor-icons/react
+
+Fonts, self-hosted through the @fontsource-variable packages (SIL OFL 1.1)
+  Bricolage Grotesque                    https://github.com/ateliertriay/bricolage
+  Instrument Sans                        https://github.com/Instrument/instrument-sans
+  JetBrains Mono                         https://github.com/JetBrains/JetBrainsMono
   typescript 5 (Apache-2.0), tsx (MIT), vitest (MIT), for building and testing
 
 Services and tools: Koios or Blockfrost (chain data), Aiken (compiler),
