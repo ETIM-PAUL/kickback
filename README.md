@@ -1,101 +1,95 @@
 # Kickback
 
-**Streaming salaries on Cardano.** An employer locks a month of pay up front, it
-unlocks in steps the worker chooses, and the worker withdraws what has unlocked,
-with no payday to wait for.
+**Streaming salaries on Cardano. You earn every day, so why get paid once a month?**
 
-Built for the [Cardano DevX Hackathon](https://alwaystrue.io/hackathon) with
-[cardano-init](https://github.com/input-output-hk/cardano-init) (Aiken, MeshJS,
-Yaci DevKit) and IOG's
-[contracts-library](https://github.com/input-output-hk/contracts-library).
+Kickback is a web app for paying salaries as they are earned. An employer locks a month of pay up front, it unlocks in steps the worker chooses, and the worker withdraws what has unlocked, with no payday to wait for. Every rule is enforced by Aiken validators, transactions are built in the browser, and the wallet signs them.
 
-> Runs on the **preprod** testnet with a mock USDCx. The contracts have not had
-> an external audit; see [SECURITY.md](SECURITY.md).
+`Cardano preprod` · `Aiken` · `MeshJS` · `Vite + React` · `cardano-init` · `contracts-library`
 
-## Team
+Built for the [Cardano DevX Hackathon](https://alwaystrue.io/hackathon) with [cardano-init](https://github.com/input-output-hk/cardano-init) (Aiken, MeshJS, Yaci DevKit) and IOG's [contracts-library](https://github.com/input-output-hk/contracts-library). It runs on **preprod** with a mock USDCx, and the contracts have not had an external audit (see [SECURITY.md](SECURITY.md)).
 
-- [ETIM-PAUL](https://github.com/ETIM-PAUL)
+**Live app:** [kickback.lysthq.com](https://kickback.lysthq.com) (set your wallet to preprod)
+
+**Team:** [ETIM-PAUL](https://github.com/ETIM-PAUL)
+
+---
 
 ## The problem
 
-Workers carry the risk of the pay cycle: they work a month on trust, then wait,
-chase or borrow. With Kickback the money is locked before the work starts, the
-worker can see it, and earned pay is available through the month.
+Workers carry the risk of the pay cycle: they work a month on trust, then wait, chase or borrow. With Kickback the money is locked before the work starts, the worker can see it, and earned pay is available through the month.
 
-## What it does
+## What Kickback does
 
-| For | Feature | In the app |
+- **Lock pay up front** — an employer funds a period's pay for one worker, or up to 20 in one transaction.
+- **Unlock in steps** — the worker chooses daily, 3, 7 or 14-day unlocks in the first 3 days of the period.
+- **Claim any time** — live earnings, a countdown to the next unlock, and history.
+- **Advance on earned pay** — borrow against pay earned toward the next unlock for a 2% fee, repaid from the next claim.
+- **Manage payroll** — a dashboard, top-ups that don't move the end date, and cancellation where the worker keeps what they earned.
+- **Payroll by text** — a sentence becomes a draft batch, which the employer checks and signs (needs an OpenAI API key).
+- **DAO and grant treasuries** — an m-of-n multisig is the employer: members review and co-sign each grant, top-up and stop.
+- **Yield opt-in** — park pay on 7 or 14-day unlocks behind a risk screen, with a 7-day cooldown and a 90/10 split. The vault is a **mock**.
+- **Test money** — on preprod, **Payroll** has a button that gives the wallet 1,000 mock USDCx from a faucet.
+- **Records** — a monthly CSV ledger and PDF payslips with transaction hashes, closed streams included.
+- **Deposit stays staked** — each stream's refundable ada sits at an address carrying the employer's staking key.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center"><img src="screenshots/landing-1440.png" width="260" alt="Landing page" /><br /><sub><b>Home</b> — how a pay stream works</sub></td>
+    <td align="center"><img src="screenshots/worker-1440.png" width="260" alt="My pay: live earnings and claim button" /><br /><sub><b>My pay</b> — earnings, unlocks and claims</sub></td>
+    <td align="center"><img src="screenshots/dao-1440.png" width="260" alt="DAO and grants: multisig treasury" /><br /><sub><b>DAO / grants</b> — a shared treasury</sub></td>
+  </tr>
+</table>
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    App["Kickback app<br/>(Vite + React)"]
+    Lib["kickback-off-chain<br/>(MeshJS builders, indexer)"]
+    Wallet["CIP-30 wallet<br/>(Lace, Eternl)"]
+    App --> Lib
+    App <--> Wallet
+  end
+  Server["Local server or Vercel<br/>chain proxy, payroll drafts"]
+  Chain["Koios or Blockfrost"]
+  AI["OpenAI"]
+  subgraph Cardano["Cardano (preprod)"]
+    Stream["stream<br/>validator + token policy"]
+    Pool["advance_pool"]
+    Vault["yield_vault (mock)"]
+  end
+  Lib --> Server
+  App --> Server
+  Server --> Chain
+  Server --> AI
+  Chain --> Cardano
+```
+
+1. **One stream per worker per period.** Opening a stream mints a unique token and locks the salary with it. Only a UTxO holding that token is a stream.
+2. **Pay accrues linearly, unlocks in steps.** Accrual uses contracts-library's linear vesting. What can be claimed moves forward at each boundary of the worker's chosen interval, and everything unlocks at the end.
+3. **The worker claims.** The validator reads the transaction's time bound that the signer cannot move in their own favour, so a claim can't be taken early.
+4. **Advances are tied to the stream.** The pool lends only into a matching stream, which must record the debt in the same transaction. Every path that moves the stream's pay out repays it first.
+5. **The wallet signs, the validators decide.** The server holds no wallet key. For payroll by text it sends the request and the team's names and roles (no addresses) to OpenAI.
+
+Datums, redeemers and invariants are in [spec/kickback.md](spec/kickback.md).
+
+## Trust, honestly
+
+| Who | Can | Cannot |
 | --- | --- | --- |
-| Employer | Lock a period's pay for one worker, or up to 20 in one transaction | Yes |
-| Employer | Payroll by text: a sentence becomes a draft batch, which the employer checks and signs (needs an OpenAI API key) | Yes |
-| Employer | Dashboard, top-up without moving the end date, cancel (worker keeps what they earned) | Yes |
-| Worker | Choose daily, 3, 7 or 14-day unlocks in the first 3 days | Yes |
-| Worker | Live earnings, countdown, claim, history | Yes |
-| Worker | Advance against pay earned toward the next unlock, 2% fee, repaid from the next claim | Yes |
-| Worker | Yield opt-in on 7 or 14-day unlocks, behind a risk screen (**mock vault**, 7-day cooldown, 90/10 split) | Yes |
-| DAOs, funders | A multisig (m-of-n) treasury as the employer: members review and co-sign each grant, top-up and stop | Yes |
-| Both | Monthly CSV ledger and PDF payslips with transaction hashes, closed streams included | Yes |
+| Worker | Claim what has unlocked, choose the interval, take an advance, opt in to yield | Claim more than has unlocked |
+| Employer | Open, top up and cancel streams | Take back pay that has accrued to the worker |
+| Anyone | Repay an overdue advance | Claim or cancel someone's stream |
+| Pool operator | Fund and withdraw the advance pool | Spend from a stream |
+| The server | Relay chain requests, draft a payroll | Sign anything |
+| Anyone watching the chain | See addresses and amounts | — |
 
-Each stream's refundable ada deposit sits at an address carrying the employer's
-staking key, so it stays in their stake delegation.
+Kickback is **not private**: salaries are visible on chain. The employer picks the pool and vault a stream uses, so check they are the published ones. Cancel is refused while pay is parked in the vault, until the 7-day cooldown has run.
 
-## Run the app
-
-You need [just](https://just.systems), [Node.js](https://nodejs.org) 22.12 or
-later, [Aiken](https://aiken-lang.org) v1.1.24, and a CIP-30 browser wallet
-(Lace, Eternl, ...) set to **preprod**.
-
-```bash
-just frontend      # builds what it needs, then serves http://localhost:5173
-```
-
-No key is needed: the app reads the chain through public Koios. To use
-Blockfrost, copy `frontend/.env.example` to `frontend/.env.local` and set
-`BLOCKFROST_API_KEY`. The key stays in the local server and is never sent to the
-browser.
-
-Payroll by text (on the **Payroll** tab) calls OpenAI. Set `OPENAI_API_KEY` in
-`frontend/.env.local` and restart. Everything else
-works without it.
-
-**Trying it**
-
-1. Get test ada from the
-   [Cardano faucet](https://docs.cardano.org/cardano-testnets/tools/faucet).
-2. Under **My pay**, a worker sees streams paying their wallet. Claiming needs a
-   little test ada for the fee.
-3. Under **Payroll**, an employer pays a worker's address. Tick **Demo speed**
-   to make each day last one minute.
-4. A claim counts unlocks as of 90 seconds ago, because the chain's clock can
-   trail yours.
-
-**Getting mock USDCx.** Only the deployer of a deployment can mint its token. To
-try the employer side, deploy your own copy (about 150 test ada):
-
-```bash
-just build-on-chain build-off-chain
-rm off-chain/deployments/preprod.json
-just -f off-chain/Justfile preprod-wallets    # throwaway wallets, saved to off-chain/.env.local
-# fund the printed deployer address from the faucet, then:
-just -f off-chain/Justfile preprod-deploy
-just frontend
-```
-
-Restore the deployer wallet from the phrase in `off-chain/.env.local` in your
-browser wallet. It holds the new mock USDCx.
-
-## Build and test
-
-```bash
-just build    # contracts, off-chain library and app
-just test     # Aiken tests, TypeScript tests and devnet end-to-end tests
-just clean
-```
-
-The devnet tests need [Yaci DevKit](https://devkit.yaci.xyz)
-(`npm install -g @bloxbean/yaci-devkit`); without it they are skipped.
-
-## Preprod deployment
+## Deployed on preprod
 
 | Item | Script hash or policy ID | Address |
 | --- | --- | --- |
@@ -129,13 +123,52 @@ The full record is
 | DAO: top up the grant | [`6235cac2…`](https://preprod.cardanoscan.io/transaction/6235cac2266db95e4853981e291b745d6ca7f8c54c18e026df942f2d835b65a8) |
 | DAO: stop the grant | [`356ce61a…`](https://preprod.cardanoscan.io/transaction/356ce61a57336f3b6c403c052da218d79e102c0749e3d8bdd27f91023667fcd1) |
 
-**Hosting it**
+## Getting started
 
-The build is a static site. `frontend/public/vercel.json` sends chain requests to
-public preprod Koios, so reading the chain needs no server or key. Payroll by
-text is one Vercel function, built into `dist/api`; set `OPENAI_API_KEY` in the
-Vercel project to switch it on. Anyone who can open the site can then spend that
-key, so set a spending limit on it:
+### Prerequisites
+
+- [just](https://just.systems)
+- [Node.js](https://nodejs.org) 22.12 or later
+- [Aiken](https://aiken-lang.org) v1.1.24
+- A CIP-30 browser wallet (Lace, Eternl, ...) set to **preprod**
+- For the devnet tests: [Yaci DevKit](https://devkit.yaci.xyz) (`npm install -g @bloxbean/yaci-devkit`)
+
+### Run it
+
+```bash
+just frontend      # builds what it needs, then serves http://localhost:5173
+```
+
+No key is needed: the app reads the chain through public Koios. To use Blockfrost, copy `frontend/.env.example` to `frontend/.env.local` and set `BLOCKFROST_API_KEY`. The key stays in the local server and is never sent to the browser.
+
+Payroll by text (on the **Payroll** tab) calls OpenAI. Set `OPENAI_API_KEY` in `frontend/.env.local` and restart. Everything else works without it.
+
+### Try it
+
+1. Get test ada from the [Cardano faucet](https://docs.cardano.org/cardano-testnets/tools/faucet).
+2. Under **My pay**, a worker sees streams paying their wallet. Claiming needs a little test ada for the fee.
+3. Under **Payroll**, an employer pays a worker's address. Tick **Demo speed** to make each day last one minute.
+
+### Get mock USDCx
+
+Under **Payroll**, **Get 1,000 mUSDCx** takes mock tokens from the preprod faucet. You need a little test ada for the fee.
+
+To run your own deployment, with your own mock token (about 150 test ada):
+
+```bash
+just build-on-chain build-off-chain
+rm off-chain/deployments/preprod.json
+just -f off-chain/Justfile preprod-wallets    # throwaway wallets, saved to off-chain/.env.local
+# fund the printed deployer address from the faucet, then:
+just -f off-chain/Justfile preprod-deploy
+just frontend
+```
+
+Restore the deployer wallet from the phrase in `off-chain/.env.local` in your browser wallet. It holds the new mock USDCx.
+
+### Host it
+
+The build is a static site. `frontend/public/vercel.json` sends chain requests to public preprod Koios, so reading the chain needs no server or key. Payroll by text is one Vercel function, built into `dist/api`; set `OPENAI_API_KEY` in the Vercel project to switch it on. Anyone who can open the site can then spend that key, so set a spending limit on it.
 
 ```bash
 just frontend                      # once, to build what the app needs; stop it with Ctrl+C
@@ -143,22 +176,17 @@ cd frontend && npm run build
 vercel deploy dist --prod          # after `vercel login`
 ```
 
-## How it works
+<details>
+<summary><strong>Troubleshooting</strong></summary>
 
-Two validators hold the value, one stream UTxO per worker per period:
+- **`aiken: command not found`** — add Aiken to your PATH: `export PATH="$HOME/.aiken/bin:$PATH"`.
+- **"No Cardano wallet found"** — install Lace or Eternl, set it to preprod, then reload.
+- **A claim shows less than the live figure** — a claim counts unlocks as of 90 seconds ago, because the chain's clock can trail yours.
+- **Slow or failing chain reads** — public Koios limits how often it can be asked; set a Blockfrost key.
 
-- **Stream** (`on-chain/lib/kickback/stream.ak`): every rule a worker or employer
-  relies on. Unlock maths builds on contracts-library's linear vesting.
-- **Advance pool** (`pool.ak`): lends only into a matching stream, which must
-  record the debt in the same transaction.
+</details>
 
-A third, mock **yield vault** (`vault.ak`) stands in for a real yield source.
-Transactions are built in the browser, the wallet signs, and the validators
-decide. The only server code passes chain requests to Koios or Blockfrost, and
-sends a payroll request and the team's names and roles (no addresses) to
-OpenAI. It runs in the local dev server, or on Vercel when hosted, and holds no
-wallet key. Datums, redeemers and invariants are in
-[spec/kickback.md](spec/kickback.md).
+## Project structure
 
 ```
 on-chain/    Aiken validators and tests
@@ -169,29 +197,53 @@ spec/        Protocol specification
 blueprint/   CIP-57 blueprint, written by the on-chain build
 ```
 
-The repository also keeps cardano-init's gift-card example, gated by
-contracts-library's Settings protocol (`just -f off-chain/Justfile --list`).
+The repository also keeps cardano-init's gift-card example, gated by contracts-library's Settings protocol (`just -f off-chain/Justfile --list`).
+
+## Useful commands
+
+| Command | What it does |
+| --- | --- |
+| `just frontend` | Build what the app needs and serve it |
+| `just build` | Build the contracts, off-chain library and app |
+| `just test` | Aiken tests, TypeScript tests and devnet end-to-end tests (skipped without Yaci DevKit) |
+| `just clean` | Remove build artifacts |
+| `just -f off-chain/Justfile preprod-wallets` | Create throwaway preprod wallets |
+| `just -f off-chain/Justfile preprod-deploy` | Deploy to preprod |
+
+## Design decisions
+
+- **A token makes a stream.** Anyone can send a UTxO with any datum to a script address, so only one holding its minted stream token counts.
+- **One stream input per spend.** One output can never satisfy two streams.
+- **Time bounds chosen against the signer.** Claims, advances and repayments read the lower bound; cancel and top-up read the upper.
+- **The pool and vault are named in the datum.** The stream script needs no parameters, at the cost of trusting the employer's choice.
+- **Batches stop at 20.** Above about 28 streams an opening transaction exceeds the memory budget.
+- **Treasuries are native scripts.** A zero-ada withdrawal makes the ledger check the m-of-n signatures.
+
+## Security
+
+**Status:** preprod only, hackathon code, not externally audited. [SECURITY.md](SECURITY.md) has the threat model, the findings fixed during review, and the known limits.
+
+- Every redeemer has positive and negative Aiken tests.
+- Mutation testing removes each validation rule in turn and checks a test catches it.
+- Property tests cover salaries, top-ups, intervals and times around the boundaries.
+- Devnet end-to-end tests cover streams, advances, the treasury and the vault cycle.
 
 ## Third-party code
 
-[NOTICE](NOTICE) lists every library used and what comes from it. In short:
-cardano-init generated the first commit; contracts-library supplies linear
-vesting, authorization and Settings, unmodified; MeshJS, the Aiken standard
-library, React and Vite are dependencies. The Kickback validators, transaction
-builders, indexer, app and their tests are this project's own work.
+[NOTICE](NOTICE) lists every library used and what comes from it. In short: cardano-init generated the first commit; contracts-library supplies linear vesting, authorization and Settings, unmodified; MeshJS, the Aiken standard library, React and Vite are dependencies. The Kickback validators, transaction builders, indexer, app and their tests are this project's own work.
 
-## Limits
+## Future work
+
+**Limits today**
 
 - USDCx is a mock, and so is the yield source: there is no real yield.
-- A stream stores the worker's key hash, not their address. The app remembers
-  addresses in the employer's browser; on another device, paste it again to
-  cancel.
+- A stream stores the worker's key hash, not their address. The app remembers addresses in the employer's browser; on another device, paste it again to cancel.
 - A treasury's unused funds stay in it: the app has no withdrawal screen yet.
-- A hosted copy reads the chain through public Koios, which limits how often it
-  can be asked.
 
-## Next
+**Next**
 
-A hosted app, and real
-USDCx. The planned revenue is a per-stream fee to employers, the 2% advance fee
-and a share of yield.
+- Real USDCx.
+- An external audit before mainnet.
+- Cancel that splits a parked vault position, instead of waiting for it.
+
+The planned revenue is a per-stream fee to employers, the 2% advance fee and a share of yield.
