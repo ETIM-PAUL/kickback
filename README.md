@@ -10,6 +10,8 @@ Built for the [Cardano DevX Hackathon](https://alwaystrue.io/hackathon) with [ca
 
 **Live app:** [kickback.lysthq.com](https://kickback.lysthq.com) (set your wallet to preprod)
 
+**Pitch deck:** [kickback-pitch.pdf](pitch/kickback-pitch.pdf)
+
 **Demo video:** [watch the walkthrough](https://drive.google.com/file/d/1vbe7_dYT13kBa5_WO8WvXJynBv9H1R9m/view?usp=sharing)
 
 **Team:** [ETIM-PAUL](https://github.com/ETIM-PAUL)
