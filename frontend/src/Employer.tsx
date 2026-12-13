@@ -1,11 +1,12 @@
-import { ArrowsClockwise, ClockCounterClockwise, PaperPlaneTilt, Plus, Stack, Waves, X } from "@phosphor-icons/react";
+import { ArrowsClockwise, ClockCounterClockwise, Drop, PaperPlaneTilt, Plus, Stack, Waves, X } from "@phosphor-icons/react";
 import { deserializeAddress } from "@meshsdk/core";
 import { stream, type StreamRecord } from "kickback-off-chain";
 import { useCallback, useEffect, useState } from "react";
 
 import { addressFor, remember } from "./addressBook.js";
 import { Assistant, type Batch } from "./Assistant.js";
-import { indexer, pool, vault } from "./chain.js";
+import { indexer, pool, provider, vault } from "./chain.js";
+import { faucetAddress, faucetParts } from "./faucet.js";
 import { short, units } from "./format.js";
 import { Export } from "./Export.js";
 import { History, money, type Run, Tile, TOKEN, useRun, useStreams } from "./shared.js";
@@ -71,6 +72,23 @@ export function Employer({ connected }: { connected: Connected }) {
           </section>
         </div>
         <div>
+          <section className="panel">
+            <PanelHead icon={<Drop />} title={`Need ${TOKEN.name}?`} />
+            <p className="muted small-print">
+              Take 1,000 mock {TOKEN.name} from the preprod faucet. You need a little test ada for the fee.
+            </p>
+            <button
+              className="ghost"
+              disabled={busy}
+              onClick={() =>
+                void run(`Getting mock ${TOKEN.name}`, async () =>
+                  faucetParts(await provider.fetchAddressUTxOs(faucetAddress(0)), TOKEN.unit, 0),
+                )
+              }
+            >
+              Get 1,000 {TOKEN.name}
+            </button>
+          </section>
           <Assistant onDraft={setBatch} />
           <Export filter={{ employer: connected.keyHash }} />
         </div>
