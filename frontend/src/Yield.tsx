@@ -51,7 +51,7 @@ export function YieldOptIn({ record, run, busy, now }: { record: StreamRecord; r
 
   if (quote.max === 0n) return <p className="muted small-print">{quote.why}</p>;
   return (
-    <div className="form risk">
+    <div className="drawer risk">
       <p>
         <strong>Read and tick each point.</strong> This preprod vault is a <strong>mock</strong> that
         stands in for RealFi's sUSDrf. It pays no real yield.

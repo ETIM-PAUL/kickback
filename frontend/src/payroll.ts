@@ -101,3 +101,9 @@ export function earnedPercent(record: StreamRecord, now: number): number {
 export const DAY = 86_400_000;
 /** For showing the app in minutes rather than weeks. */
 export const DEMO_DAY = 60_000;
+
+/** How much of a stream has passed an unlock, as a percentage for the timeline. */
+export function unlockedPercent(record: StreamRecord, now: number): number {
+  const total = stream.total(record.datum);
+  return total === 0n ? 0 : Number((stream.unlocked(record.datum, now) * 100n) / total);
+}

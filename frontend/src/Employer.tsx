@@ -1,3 +1,4 @@
+import { ArrowsClockwise, ClockCounterClockwise, PaperPlaneTilt, Plus, Stack, Waves, X } from "@phosphor-icons/react";
 import { deserializeAddress } from "@meshsdk/core";
 import { stream, type StreamRecord } from "kickback-off-chain";
 import { useCallback, useEffect, useState } from "react";
@@ -13,6 +14,7 @@ import {
   DAY,
   DEMO_DAY,
   earnedPercent,
+  unlockedPercent,
   parseAmount,
   parseBatch,
   type Row,
@@ -21,6 +23,7 @@ import {
 } from "./payroll.js";
 import { reason } from "./tx.js";
 import type { Connected } from "./useWallet.js";
+import { Empty, Loading, PanelHead, Timeline } from "./ui.js";
 import { Parked } from "./Yield.js";
 
 /** How long a top-up stays valid. */
@@ -39,33 +42,39 @@ export function Employer({ connected }: { connected: Connected }) {
     <>
       {banner}
       {summary && (
-        <section className="panel tiles">
+        <dl className="stats">
           <Tile name="Streams" value={String(summary.streams)} />
-          <Tile name="Locked" value={money(summary.locked)} />
+          <Tile name={`Locked, ${TOKEN.name}`} value={money(summary.locked)} highlight />
           <Tile name="Claimed" value={money(summary.claimed)} />
           <Tile name="Ready to claim" value={money(summary.claimable)} />
           <Tile name="Advanced" value={money(summary.advanced)} />
-        </section>
+        </dl>
       )}
 
-      <Assistant onDraft={setBatch} />
-      <NewStreams connected={connected} run={run} busy={busy} batch={batch} />
-
-      <section className="panel">
-        <div className="row">
-          <h2>Your streams</h2>
-          <button className="ghost" onClick={() => void load()}>
-            Refresh
-          </button>
+      <div className="columns">
+        <div>
+          <NewStreams connected={connected} run={run} busy={busy} batch={batch} />
+          <section className="panel">
+            <PanelHead icon={<Waves />} title="Your streams">
+              <button className="ghost icon" aria-label="Refresh streams" title="Refresh" onClick={() => void load()}>
+                <ArrowsClockwise />
+              </button>
+            </PanelHead>
+            {loadError && <p className="error">Could not read the chain: {loadError}</p>}
+            {records === null && !loadError && <Loading>Reading streams…</Loading>}
+            {records?.length === 0 && (
+              <Empty icon={<Stack weight="duotone" />}>No streams yet. Lock pay above and the first one appears here.</Empty>
+            )}
+            {records?.map((r) => (
+              <StreamCard key={r.name} record={r} connected={connected} run={run} busy={busy} now={now} />
+            ))}
+          </section>
         </div>
-        {loadError && <p className="error">Could not read the chain: {loadError}</p>}
-        {records === null && !loadError && <p className="muted">Reading streams…</p>}
-        {records?.length === 0 && <p className="muted">No streams yet. Create one above.</p>}
-        {records?.map((r) => (
-          <StreamCard key={r.name} record={r} connected={connected} run={run} busy={busy} now={now} />
-        ))}
-      </section>
-      <Export filter={{ employer: connected.keyHash }} />
+        <div>
+          <Assistant onDraft={setBatch} />
+          <Export filter={{ employer: connected.keyHash }} />
+        </div>
+      </div>
     </>
   );
 }
@@ -150,15 +159,14 @@ function NewStreams(p: { connected: Connected; run: Run; busy: boolean; batch: B
 
   return (
     <section className="panel">
-      <h2>Pay someone</h2>
+      <PanelHead icon={<PaperPlaneTilt />} title="Pay someone" />
       {rows.map((r, i) => (
-        <div className="row form" key={i}>
+        <div className="payee" key={i}>
           <input
             aria-label={`Worker ${i + 1} address`}
             placeholder="Worker's address (addr_test1…)"
             value={r.address}
             onChange={(e) => edit(i, "address", e.target.value)}
-            className="grow"
           />
           <input
             aria-label={`Worker ${i + 1} salary`}
@@ -168,15 +176,15 @@ function NewStreams(p: { connected: Connected; run: Run; busy: boolean; batch: B
             onChange={(e) => edit(i, "amount", e.target.value)}
           />
           {rows.length > 1 && (
-            <button className="ghost" aria-label={`Remove worker ${i + 1}`} onClick={() => setRows(rows.filter((_, j) => j !== i))}>
-              ✕
+            <button className="ghost icon" aria-label={`Remove worker ${i + 1}`} onClick={() => setRows(rows.filter((_, j) => j !== i))}>
+              <X />
             </button>
           )}
         </div>
       ))}
       <div className="row form">
         <button className="ghost" disabled={rows.length >= stream.MAX_BATCH} onClick={() => setRows([...rows, { address: "", amount: "" }])}>
-          + Add a worker
+          <Plus /> Add a worker
         </button>
         <label className="inline">
           Period
@@ -196,7 +204,7 @@ function NewStreams(p: { connected: Connected; run: Run; busy: boolean; batch: B
         </button>
       </details>
       {error && <p className="error">{error}</p>}
-      <button className="primary" disabled={busy} onClick={() => void create()}>
+      <button className="primary submit" disabled={busy} onClick={() => void create()}>
         {rows.length > 1 ? `Lock pay for ${rows.length} workers` : "Lock pay and start the stream"}
       </button>
       <p className="muted small-print">
@@ -258,11 +266,13 @@ function StreamCard(p: { record: StreamRecord; connected: Connected; run: Run; b
 
   return (
     <article className="stream">
-      <div className="row">
-        <code title={d.worker}>{addressFor(d.worker) ? short(addressFor(d.worker)!, 14, 6) : `key ${short(d.worker, 8, 6)}`}</code>
+      <div className="stream-title">
         <strong>
           {money(stream.total(d))} {TOKEN.name}
         </strong>
+        <code title={d.worker}>{addressFor(d.worker) ? short(addressFor(d.worker)!, 14, 6) : `key ${short(d.worker, 8, 6)}`}</code>
+      </div>
+      <div className="badges">
         {d.topUp > 0n && <span className="badge">+{money(d.topUp)} added</span>}
         <span className="badge">every {d.intervalDays === 1 ? "day" : `${d.intervalDays} days`}</span>
         {d.dayLength !== DAY && <span className="badge">demo speed</span>}
@@ -270,15 +280,17 @@ function StreamCard(p: { record: StreamRecord; connected: Connected; run: Run; b
         {parked && <span className="badge warn">{money(d.yieldPrincipal)} in vault</span>}
         {ended && <span className="badge">period over</span>}
       </div>
-      <div className="bar" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
-        <span style={{ width: `${percent}%` }} />
-      </div>
-      <div className="row muted small-print">
+      <Timeline
+        earned={percent}
+        unlocked={unlockedPercent(record, now)}
+        steps={Math.ceil((d.endTime - d.startTime) / (d.intervalDays * d.dayLength))}
+      />
+      <div className="meta">
         <span>{percent}% earned</span>
         <span>{money(d.claimed)} claimed</span>
         <span>ends {new Date(d.endTime).toLocaleString()}</span>
       </div>
-      <div className="row">
+      <div className="actions">
         <button className="ghost" disabled={busy || ended} onClick={() => show("top-up")}>
           Top up
         </button>
@@ -286,7 +298,7 @@ function StreamCard(p: { record: StreamRecord; connected: Connected; run: Run; b
           Cancel stream
         </button>
         <button className="ghost" onClick={() => show("history")}>
-          History
+          <ClockCounterClockwise /> History
         </button>
       </div>
       {parked && (

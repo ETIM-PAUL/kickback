@@ -1,9 +1,11 @@
 // "Pay my 5 designers 600 each this month": a sentence becomes a draft in the
 // payment form, which the employer checks and signs like any other.
+import { Sparkle, X } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 
 import { short } from "./format.js";
 import { TOKEN } from "./shared.js";
+import { PanelHead } from "./ui.js";
 import { draftRows, loadTeam, newPerson, type Person, saveTeam } from "./team.js";
 import { reason } from "./tx.js";
 
@@ -65,11 +67,10 @@ export function Assistant({ onDraft }: { onDraft: (batch: Batch) => void }) {
 
   return (
     <section className="panel">
-      <h2>Payroll by text</h2>
-      <div className="row form">
+      <PanelHead icon={<Sparkle />} title="Payroll by text" />
+      <div className="stack">
         <input
           aria-label="Payroll request"
-          className="grow"
           placeholder={`Pay my designers 600 ${TOKEN.name} each this month`}
           value={text}
           maxLength={1000}
@@ -101,19 +102,21 @@ export function Assistant({ onDraft }: { onDraft: (batch: Batch) => void }) {
       <details>
         <summary>Your team ({team.length})</summary>
         {team.map((p) => (
-          <div className="row form" key={p.id}>
-            <strong>{p.name}</strong>
-            <span className="muted">{p.role}</span>
-            <code>{short(p.address, 14, 6)}</code>
-            <button className="ghost" aria-label={`Remove ${p.name}`} onClick={() => update(team.filter((x) => x.id !== p.id))}>
-              ✕
+          <div className="person" key={p.id}>
+            <div>
+              <strong>{p.name}</strong>
+              <span className="muted">{p.role}</span>
+              <code className="muted">{short(p.address, 14, 6)}</code>
+            </div>
+            <button className="ghost icon" aria-label={`Remove ${p.name}`} onClick={() => update(team.filter((x) => x.id !== p.id))}>
+              <X />
             </button>
           </div>
         ))}
-        <div className="row form">
+        <div className="stack form">
           <input aria-label="Name" placeholder="Name" value={person.name} onChange={(e) => setPerson({ ...person, name: e.target.value })} />
           <input aria-label="Role" placeholder="Role, e.g. designer" value={person.role} onChange={(e) => setPerson({ ...person, role: e.target.value })} />
-          <input aria-label="Team address" className="grow" placeholder="Wallet address (addr_test1…)" value={person.address} onChange={(e) => setPerson({ ...person, address: e.target.value })} />
+          <input aria-label="Team address" placeholder="Wallet address (addr_test1…)" value={person.address} onChange={(e) => setPerson({ ...person, address: e.target.value })} />
           <button className="ghost" onClick={add}>
             Add to team
           </button>

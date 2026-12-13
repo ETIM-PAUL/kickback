@@ -1,4 +1,5 @@
 // Pieces both screens use: reading streams, sending a transaction, history.
+import { CheckCircle, CircleNotch, WarningCircle } from "@phosphor-icons/react";
 import { type StreamEvent, type StreamRecord } from "kickback-off-chain";
 import { useCallback, useEffect, useState } from "react";
 
@@ -77,22 +78,31 @@ function Banner({ status }: { status: Status }) {
           ? "Sent. Waiting for a block…"
           : "Building the transaction…";
   return (
-    <section className={`panel status ${status.error ? "bad" : status.done ? "good" : ""}`} role="status">
-      <strong>{status.label}</strong>
-      <span>{what}</span>
-      {hash && (
-        <a href={explorer(hash)} target="_blank" rel="noreferrer">
-          {short(hash, 8, 6)}
-        </a>
+    <section className={`panel status toast ${status.error ? "bad" : status.done ? "good" : ""}`} role="status">
+      {status.error ? (
+        <WarningCircle weight="fill" />
+      ) : status.done ? (
+        <CheckCircle weight="fill" />
+      ) : (
+        <CircleNotch weight="bold" className="spin" />
       )}
+      <div>
+        <strong>{status.label}</strong>
+        <span>{what}</span>
+        {hash && (
+          <a href={explorer(hash)} target="_blank" rel="noreferrer">
+            View {short(hash, 8, 6)}
+          </a>
+        )}
+      </div>
     </section>
   );
 }
 
-export const Tile = ({ name, value }: { name: string; value: string }) => (
-  <div>
-    <label>{name}</label>
-    <strong>{value}</strong>
+export const Tile = ({ name, value, highlight }: { name: string; value: string; highlight?: boolean }) => (
+  <div className={highlight ? "highlight" : ""}>
+    <dt>{name}</dt>
+    <dd>{value}</dd>
   </div>
 );
 

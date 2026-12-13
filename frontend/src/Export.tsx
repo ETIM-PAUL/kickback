@@ -1,4 +1,5 @@
 // The month's CSV ledger and payslips, for whichever side is looking.
+import { DownloadSimple, FileText } from "@phosphor-icons/react";
 import type { StreamFilter } from "kickback-off-chain";
 import { useState } from "react";
 
@@ -7,6 +8,7 @@ import { short } from "./format.js";
 import { csv, type Line, lines, monthOf, type Payslip, payslips, payslipText } from "./ledger.js";
 import { pdf } from "./pdf.js";
 import { money, TOKEN } from "./shared.js";
+import { PanelHead } from "./ui.js";
 import { reason } from "./tx.js";
 
 function download(name: string, type: string, content: string) {
@@ -36,7 +38,7 @@ export function Export({ filter }: { filter: StreamFilter }) {
 
   return (
     <section className="panel">
-      <h2>Tax and accounting export</h2>
+      <PanelHead icon={<FileText />} title="Tax and accounting export" />
       <div className="row form">
         <label className="inline">
           Month (UTC)
@@ -54,7 +56,7 @@ export function Export({ filter }: { filter: StreamFilter }) {
             {found.rows.length} transactions in {found.month}, closed streams included.
           </p>
           <button className="primary" onClick={() => download(`kickback-${found.month}.csv`, "text/csv", csv(found.rows, TOKEN.name, TOKEN.decimals))}>
-            Download CSV ledger
+            <DownloadSimple /> Download CSV ledger
           </button>
           {found.slips.map((slip) => (
             <div className="row form" key={slip.worker}>

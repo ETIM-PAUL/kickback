@@ -1,6 +1,7 @@
 // DAO and grant mode: an m-of-n treasury is the employer. One member builds a
 // transaction and signs; the others paste it, check what it does and sign; the
 // last signature lets anyone of them send it.
+import { ArrowsClockwise, Bank, ClockCounterClockwise, HandHeart, PenNib, Signature, Stack, UsersThree } from "@phosphor-icons/react";
 import { deserializeAddress, type PartEntry, serializeRewardAddress, TxBuilder, output } from "@meshsdk/core";
 import { stream, type StreamRecord, treasury as dao } from "kickback-off-chain";
 import { useCallback, useEffect, useState } from "react";
@@ -8,7 +9,8 @@ import { useCallback, useEffect, useState } from "react";
 import { indexer, network, pool, provider, vault } from "./chain.js";
 import { decodeProposal, encodeProposal, parseMembers, type Proposal, type Review, review, type Treasury } from "./dao.js";
 import { short, units } from "./format.js";
-import { DAY, DEMO_DAY, earnedPercent, parseAmount, workerKeyHash } from "./payroll.js";
+import { DAY, DEMO_DAY, earnedPercent, parseAmount, unlockedPercent, workerKeyHash } from "./payroll.js";
+import { CopyButton, Empty, Loading, PanelHead, Timeline } from "./ui.js";
 import { Export } from "./Export.js";
 import { History, money, TOKEN, useRun, useStreams } from "./shared.js";
 import { explorer, reason } from "./tx.js";
@@ -81,12 +83,19 @@ export function TreasuryScreen({ connected }: { connected: Connected }) {
       {!treasury ? (
         <Setup connected={connected} create={keep} />
       ) : (
-        <>
-          <Account treasury={treasury} connected={connected} propose={propose} busy={building} forget={() => keep(null)} />
+        <div className="columns">
+          <div>
           {!isMember && <p className="error">This wallet is not a member, so it cannot start a transaction.</p>}
+          {error && <p className="error">{error}</p>}
+          {isMember && <Grant treasury={treasury} propose={propose} busy={building} />}
+          <Grants treasury={treasury} propose={propose} busy={building} canSign={isMember} />
+          </div>
+          <div>
+          <Account treasury={treasury} connected={connected} propose={propose} busy={building} forget={() => keep(null)} />
           {isMember && treasury.required > 1 && (
             <section className="panel">
-              <h2>Who will sign with you? ({treasury.required - 1} of the others)</h2>
+              <PanelHead icon={<UsersThree />} title="Who will sign with you?" />
+              <p className="muted small-print">Tick {treasury.required - 1} of the other members.</p>
               {treasury.members
                 .filter((m) => m !== connected.keyHash)
                 .map((m) => (
@@ -101,11 +110,9 @@ export function TreasuryScreen({ connected }: { connected: Connected }) {
                 ))}
             </section>
           )}
-          {error && <p className="error">{error}</p>}
-          {isMember && <Grant treasury={treasury} propose={propose} busy={building} />}
-          <Grants treasury={treasury} propose={propose} busy={building} canSign={isMember} />
           <Export filter={{ employer: dao.treasuryHash(treasury) }} />
-        </>
+          </div>
+        </div>
       )}
     </>
   );
@@ -117,7 +124,7 @@ function Setup({ connected, create }: { connected: Connected; create: (t: Treasu
   const [error, setError] = useState<string | null>(null);
   return (
     <section className="panel">
-      <h2>Set up a treasury</h2>
+      <PanelHead icon={<Bank />} title="Set up a treasury" />
       <p className="muted small-print">
         For a DAO or funder: pay streams out of a shared account that needs several members to sign. Every
         member enters the same addresses, or pastes a proposal from another member.
@@ -184,7 +191,7 @@ function Pending(p: {
 
   if (!proposal) {
     return (
-      <details className="panel">
+      <details className="panel proposal-open">
         <summary>Sign a proposal from another member</summary>
         <textarea aria-label="Proposal" rows={3} value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="Paste the proposal here" />
         <button
@@ -252,13 +259,12 @@ function Pending(p: {
       : line(out, a);
 
   return (
-    <section className={`panel status proposal ${state.error ? "bad" : ""}`}>
-      <div className="row">
-        <h2>Check before signing</h2>
+    <section className={`panel proposal ${state.error ? "bad" : ""}`}>
+      <PanelHead icon={<Signature />} title="Check before signing">
         <button className="ghost" onClick={() => (setProposal(null), setState({}))}>
           Close
         </button>
-      </div>
+      </PanelHead>
       {proposal.title && <p className="muted small-print">The proposer calls it: “{proposal.title}”. What it really does:</p>}
       {!sameTreasury && seen && (
         <p className="error">
@@ -379,24 +385,22 @@ function Account(p: { treasury: Treasury; connected: Connected; propose: Propose
     <>
       {banner}
       <section className="panel">
-        <div className="row">
-          <h2>
-            {treasury.required}-of-{treasury.members.length} treasury
-          </h2>
+        <PanelHead icon={<Bank />} title={`${treasury.required}-of-${treasury.members.length} treasury`}>
           <button className="ghost" onClick={p.forget}>
             Change
           </button>
-        </div>
-        <div className="row">
-          <button className="copy" title={home} onClick={() => void navigator.clipboard.writeText(home)}>
-            {short(home, 16, 8)} · copy
-          </button>
-          {balance && (
-            <strong>
-              {money(balance.token)} {TOKEN.name}, {ada(balance.lovelace)} ada
-            </strong>
-          )}
-        </div>
+        </PanelHead>
+        {balance ? (
+          <p className="balance">
+            {money(balance.token)} {TOKEN.name}
+            <small>{ada(balance.lovelace)} ada</small>
+          </p>
+        ) : (
+          <Loading>Reading the balance…</Loading>
+        )}
+        <CopyButton text={home} label="Copy the treasury address">
+          {short(home, 14, 8)}
+        </CopyButton>
         <div className="row form">
           <input aria-label="Fund amount" placeholder={`${TOKEN.name} to add`} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
           <label className="inline">
@@ -479,7 +483,7 @@ function Grant({ treasury, propose, busy }: { treasury: Treasury; propose: Propo
 
   return (
     <section className="panel">
-      <h2>Start a grant</h2>
+      <PanelHead icon={<HandHeart />} title="Start a grant" />
       <div className="row form">
         <input aria-label="Grantee address" className="grow" placeholder="Grantee's address (addr_test1…)" value={worker} onChange={(e) => setWorker(e.target.value)} />
         <input aria-label="Grant amount" placeholder={`Amount in ${TOKEN.name}`} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
@@ -509,15 +513,14 @@ function Grants({ treasury, propose, busy, canSign }: { treasury: Treasury; prop
   const { records, loadError, load, now } = useStreams(find);
   return (
     <section className="panel">
-      <div className="row">
-        <h2>Grants</h2>
-        <button className="ghost" onClick={() => void load()}>
-          Refresh
+      <PanelHead icon={<Stack />} title="Grants">
+        <button className="ghost icon" aria-label="Refresh grants" title="Refresh" onClick={() => void load()}>
+          <ArrowsClockwise />
         </button>
-      </div>
+      </PanelHead>
       {loadError && <p className="error">Could not read the chain: {loadError}</p>}
-      {records === null && !loadError && <p className="muted">Reading streams…</p>}
-      {records?.length === 0 && <p className="muted">No grants from this treasury yet.</p>}
+      {records === null && !loadError && <Loading>Reading streams…</Loading>}
+      {records?.length === 0 && <Empty icon={<PenNib weight="duotone" />}>No grants from this treasury yet.</Empty>}
       {records?.map((r) => (
         <GrantCard key={r.name} record={r} treasury={treasury} propose={propose} busy={busy || !canSign} now={now} />
       ))}
@@ -571,18 +574,22 @@ function GrantCard(p: { record: StreamRecord; treasury: Treasury; propose: Propo
 
   return (
     <article className="stream">
-      <div className="row">
-        <code title={d.worker}>key {short(d.worker, 8, 6)}</code>
+      <div className="stream-title">
         <strong>
           {money(stream.total(d))} {TOKEN.name}
         </strong>
-        <span className="badge">{percent}% earned</span>
-        <span className="badge">{money(d.claimed)} claimed</span>
+        <code title={d.worker}>key {short(d.worker, 8, 6)}</code>
       </div>
-      <div className="bar" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
-        <span style={{ width: `${percent}%` }} />
+      <Timeline
+        earned={percent}
+        unlocked={unlockedPercent(record, now)}
+        steps={Math.ceil((d.endTime - d.startTime) / (d.intervalDays * d.dayLength))}
+      />
+      <div className="meta">
+        <span>{percent}% earned</span>
+        <span>{money(d.claimed)} claimed</span>
       </div>
-      <div className="row">
+      <div className="actions">
         <button className="ghost" disabled={busy || now >= d.endTime} onClick={() => show("top-up")}>
           Top up
         </button>
@@ -590,7 +597,7 @@ function GrantCard(p: { record: StreamRecord; treasury: Treasury; propose: Propo
           Stop grant
         </button>
         <button className="ghost" onClick={() => show("history")}>
-          History
+          <ClockCounterClockwise /> History
         </button>
       </div>
       {open === "top-up" && (

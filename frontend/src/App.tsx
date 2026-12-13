@@ -1,108 +1,105 @@
-import { useEffect, useState } from "react";
+import { Bank, Briefcase, CaretDown, Drop, SignOut, User } from "@phosphor-icons/react";
+import { useState } from "react";
 
-import { contracts, deployment, indexer, network, via } from "./chain.js";
+import { contracts, deployment, network, via } from "./chain.js";
 import { Employer } from "./Employer.js";
+import { Landing } from "./Landing.js";
 import { TreasuryScreen } from "./TreasuryScreen.js";
 import { Worker } from "./Worker.js";
 import { short, units } from "./format.js";
+import { Brand, CopyButton } from "./ui.js";
 import { type Connected, useWallet } from "./useWallet.js";
 
 const FAUCET = "https://docs.cardano.org/cardano-testnets/tools/faucet";
 
+const VIEWS = [
+  { id: "worker", label: "My pay", icon: User, title: "My pay", sub: "What you have earned, and what you can take now." },
+  { id: "employer", label: "Payroll", icon: Briefcase, title: "Payroll", sub: "Lock pay up front and watch it stream." },
+  { id: "treasury", label: "DAO / grants", icon: Bank, title: "DAO and grants", sub: "Streams paid from a shared, multi-signature treasury." },
+] as const;
+
 export function App() {
   const { installed, connected, error, busy, connect, disconnect } = useWallet();
-  const [view, setView] = useState<"worker" | "employer" | "treasury">("worker");
+  const [view, setView] = useState<(typeof VIEWS)[number]["id"]>("worker");
+  const current = VIEWS.find((v) => v.id === view)!;
 
   return (
-    <main>
-      <header>
-        <span className="brand">KICKBACK</span>
-        <span className="badge">{network}</span>
-        {connected && (
-          <button className="ghost" onClick={disconnect}>
-            Disconnect {connected.name}
-          </button>
-        )}
+    <>
+      <a className="skip" href="#main">
+        Skip to content
+      </a>
+      <header className="topbar">
+        <div className="wrap">
+          <Brand />
+          <span className="network">{network}</span>
+          {connected && <Account connected={connected} disconnect={disconnect} />}
+        </div>
       </header>
 
-      {!connected ? (
-        <section className="hero">
-          <h1>
-            You earn every day.
-            <br />
-            <em>Why get paid once a month?</em>
-          </h1>
-          <p>Connect a wallet set to the {network} testnet.</p>
-          <div className="row">
-            {installed.map((w) => (
-              <button key={w.id} disabled={busy} onClick={() => connect(w.id, w.name)}>
-                <img src={w.icon} alt="" />
-                {w.name}
-              </button>
-            ))}
-          </div>
-          {installed.length === 0 && (
-            <p className="muted">
-              No Cardano wallet found in this browser. Install one with CIP-30 support, such as
-              Lace or Eternl.
-            </p>
-          )}
-          {error && <p className="error">{error}</p>}
-        </section>
-      ) : (
-        <>
-          <Account connected={connected} />
-          <nav>
-            <button className={view === "worker" ? "tab on" : "tab"} onClick={() => setView("worker")}>
-              My pay
-            </button>
-            <button className={view === "employer" ? "tab on" : "tab"} onClick={() => setView("employer")}>
-              Payroll
-            </button>
-            <button className={view === "treasury" ? "tab on" : "tab"} onClick={() => setView("treasury")}>
-              DAO / grants
-            </button>
-          </nav>
-          {view === "treasury" ? (
-            <TreasuryScreen connected={connected} />
-          ) : view === "employer" ? (
-            <Employer connected={connected} />
-          ) : (
-            <Worker connected={connected} />
-          )}
-        </>
-      )}
+      <main id="main" className="wrap">
+        {!connected ? (
+          <Landing installed={installed} busy={busy} connect={connect} error={error} />
+        ) : (
+          <>
+            <div className="app-head">
+              <div>
+                <h1>{current.title}</h1>
+                <p className="muted">{current.sub}</p>
+              </div>
+              <nav className="segmented" aria-label="Screens">
+                {VIEWS.map(({ id, label, icon: Icon }) => (
+                  <button key={id} className={view === id ? "on" : ""} aria-current={view === id ? "page" : undefined} onClick={() => setView(id)}>
+                    <Icon weight={view === id ? "fill" : "regular"} />
+                    {label}
+                  </button>
+                ))}
+              </nav>
+            </div>
+            <div className="view" key={view}>
+              {view === "treasury" ? (
+                <TreasuryScreen connected={connected} />
+              ) : view === "employer" ? (
+                <Employer connected={connected} />
+              ) : (
+                <Worker connected={connected} />
+              )}
+            </div>
+          </>
+        )}
 
-      <Contracts />
-    </main>
+        <Contracts />
+      </main>
+    </>
   );
 }
 
-function Account({ connected }: { connected: Connected }) {
+function Account({ connected, disconnect }: { connected: Connected; disconnect: () => void }) {
   const ada = connected.balance.get("lovelace") ?? 0n;
   const token = connected.balance.get(deployment.token.unit) ?? 0n;
   return (
-    <section className="panel account">
-      <div>
-        <label>Address</label>
-        <button className="link" title={connected.address} onClick={() => navigator.clipboard.writeText(connected.address)}>
-          {short(connected.address, 16, 8)} · copy
-        </button>
-      </div>
-      <div>
-        <label>Test ada</label>
-        <strong>{units(ada)}</strong>
-      </div>
-      <div>
-        <label>{deployment.token.name} (mock)</label>
-        <strong>{units(token, deployment.token.decimals)}</strong>
-      </div>
+    <div className="account">
+      <dl>
+        <div>
+          <dt>Test ada</dt>
+          <dd>{units(ada)}</dd>
+        </div>
+        <div>
+          <dt>{deployment.token.name} (mock)</dt>
+          <dd>{units(token, deployment.token.decimals)}</dd>
+        </div>
+      </dl>
       {ada === 0n && (
-        <a href={FAUCET} target="_blank" rel="noreferrer">
-          Get test ada
+        <a className="button" href={FAUCET} target="_blank" rel="noreferrer">
+          <Drop /> Get test ada
         </a>
       )}
-    </section>
+      <CopyButton text={connected.address} label="Copy your address">
+        {short(connected.address, 10, 6)}
+      </CopyButton>
+      <button className="ghost" onClick={disconnect} aria-label={`Disconnect ${connected.name}`} title={`Disconnect ${connected.name}`}>
+        <SignOut />
+      </button>
+    </div>
   );
 }
 
@@ -110,20 +107,25 @@ function Contracts() {
   const rows = contracts();
   const stale = rows.some((r) => r.built !== r.deployed);
   return (
-    <details className="panel contracts">
-      <summary>
-        Contracts {stale && <span className="warn">· the {network} deployment is out of date</span>}
-      </summary>
-      {rows.map((r) => (
-        <div key={r.name}>
-          <label>{r.name}</label>
-          <code title={r.built}>{short(r.built)}</code>
-          <span className={r.built === r.deployed ? "ok" : "warn"}>
-            {r.built === r.deployed ? "deployed" : "not deployed"}
-          </span>
-        </div>
-      ))}
-      <p className="muted">Reading the chain through {via}.</p>
-    </details>
+    <footer>
+      <details className="contracts">
+        <summary>
+          <CaretDown className="caret" aria-hidden="true" />
+          Contracts {stale && <span className="warn">· the {network} deployment is out of date</span>}
+        </summary>
+        <ul>
+          {rows.map((r) => (
+            <li key={r.name}>
+              <span>{r.name}</span>
+              <code title={r.built}>{short(r.built)}</code>
+              <span className={r.built === r.deployed ? "ok" : "warn"}>
+                {r.built === r.deployed ? "deployed" : "not deployed"}
+              </span>
+            </li>
+          ))}
+        </ul>
+        <p className="muted">Reading the chain through {via}.</p>
+      </details>
+    </footer>
   );
 }

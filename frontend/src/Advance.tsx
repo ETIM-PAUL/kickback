@@ -66,7 +66,7 @@ export function Advance({ record, run, busy, now }: { record: StreamRecord; run:
 
   if (quote.cap === 0n) return <p className="muted small-print">{quote.why}</p>;
   return (
-    <div className="form">
+    <div className="drawer">
       <div className="row">
         <input
           aria-label="Advance amount"

@@ -1,10 +1,12 @@
+import { ArrowsClockwise, ClockCounterClockwise, Coins, HandCoins, TrendUp, Waves } from "@phosphor-icons/react";
 import { deserializeAddress, pubKeyAddress, scriptAddress, serializeAddressObj } from "@meshsdk/core";
 import { stream, type StreamRecord } from "kickback-off-chain";
 import { useCallback, useState } from "react";
 
 import { Advance } from "./Advance.js";
 import { indexer, pool, vault } from "./chain.js";
-import { DAY, earnedPercent } from "./payroll.js";
+import { DAY, earnedPercent, unlockedPercent } from "./payroll.js";
+import { Empty, Loading, PanelHead, Timeline } from "./ui.js";
 import { Export } from "./Export.js";
 import { History, money, type Run, Tile, TOKEN, useRun, useStreams } from "./shared.js";
 import type { Connected } from "./useWallet.js";
@@ -52,25 +54,26 @@ export function Worker({ connected }: { connected: Connected }) {
     <>
       {banner}
       {!!records?.length && (
-        <section className="panel tiles">
+        <dl className="stats">
+          <Tile name={`Ready to claim, ${TOKEN.name}`} value={money(totals.ready)} highlight />
           <Tile name="Earned, not yet claimed" value={money(totals.earned > 0n ? totals.earned : 0n)} />
-          <Tile name="Ready to claim" value={money(totals.ready)} />
           <Tile name="Claimed" value={money(totals.claimed)} />
-        </section>
+        </dl>
       )}
+      <div className="columns">
+      <div>
       <section className="panel">
-        <div className="row">
-          <h2>Your pay</h2>
-          <button className="ghost" onClick={() => void load()}>
-            Refresh
+        <PanelHead icon={<Coins />} title="Your pay">
+          <button className="ghost icon" aria-label="Refresh pay" title="Refresh" onClick={() => void load()}>
+            <ArrowsClockwise />
           </button>
-        </div>
+        </PanelHead>
         {loadError && <p className="error">Could not read the chain: {loadError}</p>}
-        {records === null && !loadError && <p className="muted">Reading streams…</p>}
+        {records === null && !loadError && <Loading>Reading streams…</Loading>}
         {records?.length === 0 && (
-          <p className="muted">
-            No streams are paying this wallet. Send your employer the address above.
-          </p>
+          <Empty icon={<Waves weight="duotone" />}>
+            No streams are paying this wallet. Copy your address at the top and send it to your employer.
+          </Empty>
         )}
         {records?.map((r) => (
           <PayCard key={r.name} record={r} connected={connected} run={run} busy={busy} now={now} />
@@ -79,7 +82,11 @@ export function Worker({ connected }: { connected: Connected }) {
           <p className="error">Claiming needs a little test ada for the fee.</p>
         )}
       </section>
-      <Export filter={{ worker: connected.keyHash }} />
+      </div>
+      <div>
+        <Export filter={{ worker: connected.keyHash }} />
+      </div>
+      </div>
     </>
   );
 }
@@ -127,10 +134,12 @@ function PayCard(p: { record: StreamRecord; connected: Connected; run: Run; busy
           of {money(stream.total(d))} {TOKEN.name} earned
         </span>
       </div>
-      <div className="bar" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
-        <span style={{ width: `${percent}%` }} />
-      </div>
-      <div className="row muted small-print">
+      <Timeline
+        earned={percent}
+        unlocked={unlockedPercent(record, now)}
+        steps={Math.ceil((d.endTime - d.startTime) / (d.intervalDays * d.dayLength))}
+      />
+      <div className="meta">
         <span>{money(d.claimed)} claimed</span>
         <span>unlocks {label(d.intervalDays)}</span>
         <span>ends {new Date(d.endTime).toLocaleString()}</span>
@@ -176,12 +185,13 @@ function PayCard(p: { record: StreamRecord; connected: Connected; run: Run; busy
         <p className="muted small-print">This is the last claim: it closes the stream.</p>
       )}
 
-      <div className="row">
+      <div className="intervals">
         <span className="small-print">Unlock every</span>
+        <div className="segmented" role="group" aria-label="Unlock every">
         {INTERVALS.map((days) => (
           <button
             key={days}
-            className={days === d.intervalDays ? "choice on" : "choice"}
+            className={days === d.intervalDays ? "on" : ""}
             aria-pressed={days === d.intervalDays}
             disabled={busy || !choice.open || days === d.intervalDays || (days < 7 && d.yieldPrincipal > 0n)}
             onClick={() => choose(days)}
@@ -189,6 +199,7 @@ function PayCard(p: { record: StreamRecord; connected: Connected; run: Run; busy
             {days === 1 ? "day" : `${days} days`}
           </button>
         ))}
+        </div>
         <span className="muted small-print">
           {choice.open
             ? `Can be changed for another ${countdown(stream.intervalDeadline(d) - now)}.`
@@ -196,19 +207,19 @@ function PayCard(p: { record: StreamRecord; connected: Connected; run: Run; busy
         </span>
       </div>
 
-      <div className="row">
+      <div className="actions">
         {!d.advance && ownPool && (
           <button className="ghost" aria-expanded={showAdvance} onClick={() => setShowAdvance(!showAdvance)}>
-            Get an advance
+            <HandCoins /> Get an advance
           </button>
         )}
         {canEarn && (
           <button className="ghost" aria-expanded={showYield} onClick={() => setShowYield(!showYield)}>
-            Earn yield
+            <TrendUp /> Earn yield
           </button>
         )}
         <button className="ghost" onClick={() => setShowHistory(!showHistory)}>
-          History
+          <ClockCounterClockwise /> History
         </button>
       </div>
       {showAdvance && !d.advance && <Advance record={record} run={run} busy={busy} now={now} />}
